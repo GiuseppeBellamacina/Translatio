@@ -193,7 +193,9 @@ def test_a_folder_of_pages_is_uploaded_as_a_cbz(tmp_path, db):
 
 async def test_text_too_long_for_its_bubble_goes_to_the_doubt_review(tmp_path, monkeypatch):
     path, _, reader = _chapter(tmp_path, monkeypatch, pages=1)
-    monkeypatch.setattr(document, "fits", lambda region, text, language=None: region["text"] != "Meanwhile...")
+    monkeypatch.setattr(
+        document, "fits", lambda region, text, language=None: region["text"] != "Meanwhile..."
+    )
     llm = ScriptedLLM()
     llm.handlers[DoubtResolution] = lambda text, call: DoubtResolution(translation="Later...")
     events = await translate(
@@ -224,3 +226,24 @@ async def test_a_pause_stops_reading_mid_page(tmp_path, monkeypatch):
 
 async def _all(events):
     return [e async for e in events]
+
+
+async def test_a_page_read_right_to_left_is_reordered_for_a_western_comic(tmp_path, monkeypatch):
+    path, _, reader = _chapter(tmp_path, monkeypatch, pages=1)
+    doc = open_document(path)
+    [e async for e in doc.prepare(reader, asyncio.Event())]
+    manga = [r["box"] for r in doc.regions(0)]
+    assert all(r["rtl"] for r in doc.regions(0)) and not doc.reorder(0)  # already in order
+
+    doc.right_to_left = False
+    assert doc.reorder(0) and not doc.reorder(0)
+    comic = [r["box"] for r in doc.regions(0)]
+    assert sorted(comic) == sorted(manga) and comic != manga
+    assert not any(r["rtl"] for r in doc.regions(0))
+
+    western = open_document(path)  # read left to right from the start
+    western.right_to_left = False
+    for f in western.cache.iterdir():
+        f.unlink()
+    [e async for e in western.prepare(reader, asyncio.Event())]
+    assert [r["box"] for r in western.regions(0)] == comic

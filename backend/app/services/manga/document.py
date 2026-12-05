@@ -22,7 +22,7 @@ from app.services.manga.detect import detect
 from app.services.manga.erase import erase
 from app.services.manga.ocr import is_sfx
 from app.services.manga.panels import panels
-from app.services.manga.regions import text_regions
+from app.services.manga.regions import by_panel, text_regions
 from app.services.manga.typeset import fits, letter
 
 IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
@@ -168,8 +168,9 @@ class MangaDocument(Document):
             order = panels(image, [d["box"] for d in detected], self.right_to_left)
             found = text_regions(detected, self.right_to_left, order)
             texts = await reader(image, [r["box"] for r in found])
+            rtl = self.right_to_left
             regions = [
-                {"box": r["box"], "kind": r["kind"], "bubble": r["bubble"], "text": t}
+                {"box": r["box"], "kind": r["kind"], "bubble": r["bubble"], "text": t, "rtl": rtl}
                 for r, t in zip(found, texts, strict=True)
                 if t.strip() and not is_sfx(t)  # sound effects stay as drawn
             ]
@@ -178,6 +179,21 @@ class MangaDocument(Document):
         clean = await erase(image, [r["box"] for r in regions]) if regions else image
         _write(self._clean(index), clean)
         return regions
+
+    def reorder(self, index: int) -> bool:
+        """Put a page read in the other direction in this document's reading order (only for
+        a page with nothing translated: its blocks are the translations' indexes)."""
+        regions = self.regions(index)
+        if all(r.get("rtl", True) == self.right_to_left for r in regions):
+            return False
+        image = self.image(index)
+        boxes = [r["box"] for r in regions] + [r["bubble"] for r in regions if r.get("bubble")]
+        order = panels(image, boxes, self.right_to_left)
+        ordered = by_panel(regions, order, self.right_to_left)
+        for r in ordered:
+            r["rtl"] = self.right_to_left
+        _write(self._cached(index), json.dumps(ordered, ensure_ascii=False).encode())
+        return True
 
     def fit_doubts(self, index: int, translations: list[str | None] | None) -> list[dict]:
         regions = self.regions(index)

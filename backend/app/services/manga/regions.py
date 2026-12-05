@@ -57,7 +57,7 @@ def reading_order(found: list[dict], right_to_left: bool) -> list[dict]:
     ]
 
 
-def _by_panel(found: list[dict], panels: list[list[float]], right_to_left: bool) -> list[dict]:
+def by_panel(found: list[dict], panels: list[list[float]], right_to_left: bool) -> list[dict]:
     """Panel by panel (each region in the panel holding its centre, else the nearest one),
     with the row rule inside each panel."""
 
@@ -89,7 +89,7 @@ def regions(
         kind = "dialogue" if d["label"] == "text_bubble" else "caption"
         found.append({"box": d["box"], "kind": kind, "bubble": holder, "score": d["score"]})
     if panels:
-        return _by_panel(found, panels, right_to_left)
+        return by_panel(found, panels, right_to_left)
     return reading_order(found, right_to_left)
 
 

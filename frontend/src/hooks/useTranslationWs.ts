@@ -17,6 +17,8 @@ interface TranslateOptions {
   features?: Features;
   /** manga: vision model reading the pages ("" = local OCR) */
   ocrModel?: string;
+  /** manga: rtl (Japanese layout) or ltr (western comics) */
+  readingOrder?: "rtl" | "ltr";
 }
 
 const MAX_EVENTS = 500;
@@ -74,6 +76,7 @@ export function useTranslationWs(onFinished?: () => void) {
         enable_review: options.enableReview ?? true,
         review_model: options.reviewModel || undefined,
         ocr_model: options.ocrModel || "",
+        reading_order: options.readingOrder ?? "rtl",
         ...options.features,
       });
     },

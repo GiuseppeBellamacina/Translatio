@@ -8,6 +8,8 @@ import { Select, Toggle } from "./controls";
 import { ModelCombobox } from "./ModelCombobox";
 import { ProviderSelect } from "./ProviderSelect";
 
+const READING_ORDERS = ["rtl", "ltr"] as const;
+
 /** Provider, models, reviewer, languages and style of a translation run. */
 export function RunSettingsFields({
   providers,
@@ -26,7 +28,8 @@ export function RunSettingsFields({
   /** some book is a manga: offer the OCR model */
   manga?: boolean;
 }) {
-  const { providerId, model, enableReview, reviewModel, sourceLang, targetLang, style, ocrModel, features } = value;
+  const { providerId, model, enableReview, reviewModel, sourceLang, targetLang, style, ocrModel, readingOrder, features } =
+    value;
   const changed = FEATURES.filter((f) => features[f.key] !== featureDefault(f)).length;
   const provider = providers.find((p) => p.id === providerId) ?? null;
   const loadModels = useCallback(
@@ -119,6 +122,18 @@ export function RunSettingsFields({
                 disabled={disabled}
               />
             </div>
+          )}
+          {manga && (
+            <Select
+              label="Reading order (manga)"
+              value={readingOrder}
+              options={READING_ORDERS}
+              onChange={(v) => onChange({ readingOrder: v })}
+              render={(v) =>
+                v === "rtl" ? "Right to left · manga, also translated editions" : "Left to right · western comics, webtoons"
+              }
+              disabled={disabled}
+            />
           )}
         </>
       )}

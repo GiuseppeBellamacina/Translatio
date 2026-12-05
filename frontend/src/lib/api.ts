@@ -374,6 +374,8 @@ export interface RunConfig extends Partial<Features> {
   style_instructions: string;
   /** manga: vision model on the provider reading the pages; "" = local OCR */
   ocr_model?: string;
+  /** manga: rtl (Japanese layout, kept by translated editions) or ltr (western comics) */
+  reading_order?: "rtl" | "ltr";
 }
 
 export interface QueueItem {

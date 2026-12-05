@@ -167,6 +167,7 @@ export function TranslatePage() {
       restart,
       features: settings.features,
       ocrModel: isManga ? settings.ocrModel : "",
+      readingOrder: settings.readingOrder,
     });
   };
 

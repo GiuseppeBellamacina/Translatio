@@ -1,6 +1,7 @@
 """One book's translation run: builds the models and the pipeline, follows the events,
 persists the checkpoints and publishes the messages."""
 
+import asyncio
 import copy
 import time
 from collections.abc import Callable
@@ -112,6 +113,7 @@ class JobRunner:
 
         if isinstance(doc, MangaDocument):  # lettered with the target language's hyphenation
             doc.target_language = config.target_language or book.target_language
+            doc.right_to_left = config.reading_order == "rtl"
         self.events.reset_log(book_id)
         store = JobStore(book_id)
         status, output_path, error = BookStatus.failed, None, None
@@ -126,6 +128,10 @@ class JobRunner:
         try:
             # first the checkpoint: a restart drops the learned knowledge the stores load
             resume = await store.prepare(doc.units, restart=config.restart)
+            if isinstance(doc, MangaDocument):  # pages read in the other direction, untranslated
+                for i in range(len(doc.units)):
+                    if i not in resume.completed and not any(resume.previous.get(i) or []):
+                        await asyncio.to_thread(doc.reorder, i)
             for kind, shared in (("glossary", share_glossary), ("compendium", share_compendium)):
                 name, related = scope(shared)
                 held.append(await self.knowledge.acquire(kind, name, book_id, related))

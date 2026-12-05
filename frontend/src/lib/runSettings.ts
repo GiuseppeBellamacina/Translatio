@@ -25,6 +25,8 @@ export interface RunSettings {
   style: string;
   /** manga: vision model reading the pages ("" = local OCR) */
   ocrModel: string;
+  /** manga: the order of the bubbles on a page */
+  readingOrder: "rtl" | "ltr";
   features: Features;
 }
 
@@ -44,6 +46,7 @@ export function settingsFrom(
     targetLang: languageName(known?.target_language ?? languages.target, "italian"),
     style: known?.style_instructions ?? "",
     ocrModel: known?.ocr_model ?? "",
+    readingOrder: known?.reading_order ?? "rtl",
     features: Object.fromEntries(FEATURES.map((f) => [f.key, known?.[f.key] ?? featureDefault(f)])) as Features,
   };
 }
@@ -59,6 +62,7 @@ export function toRunConfig(s: RunSettings): RunConfig {
     target_language: s.targetLang,
     style_instructions: s.style,
     ocr_model: s.ocrModel,
+    reading_order: s.readingOrder,
     ...s.features,
   };
 }

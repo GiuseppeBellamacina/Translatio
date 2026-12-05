@@ -1,5 +1,7 @@
 """Value objects shared by the queue, the runner and the API."""
 
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -22,6 +24,8 @@ class RunConfig(BaseModel):
     ask_before_fixes: bool = True
     reflow_pdf: bool = False  # PDF output as continuous text (the page count may change)
     ocr_model: str = ""  # manga: vision model on the run's provider; "" = local easyocr
+    # manga: rtl (Japanese layout, kept by translated editions) or ltr (western comics)
+    reading_order: Literal["rtl", "ltr"] = "rtl"
     source_language: str | None = None  # None: the book's own
     target_language: str | None = None
     style_instructions: str = ""
