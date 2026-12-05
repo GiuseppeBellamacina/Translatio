@@ -71,11 +71,14 @@ export function ActivityLog({ events, unitAbbr }: { events: JobEvent[]; unitAbbr
         {shown.map((e) => (
           <li
             key={e.key}
-            className="grid grid-cols-[10px_76px_minmax(0,1fr)_52px] items-center gap-3 px-5 py-2 text-sm"
+            className="grid grid-cols-[8px_52px_minmax(0,1fr)_36px] items-baseline gap-2.5 px-5 py-2 text-sm sm:grid-cols-[10px_76px_minmax(0,1fr)_52px] sm:gap-3"
           >
-            <span className={cn("h-2 w-2 rounded-full", DOT[e.kind])} aria-hidden="true" />
+            <span className={cn("h-2 w-2 self-center rounded-full", DOT[e.kind])} aria-hidden="true" />
             <span className="truncate text-xs text-faint">{e.unit ?? "—"}</span>
-            <span className={cn("truncate", e.kind === "info" ? "text-muted" : "text-ink")} title={e.text}>
+            <span
+              className={cn("break-words sm:truncate", e.kind === "info" ? "text-muted" : "text-ink")}
+              title={e.text}
+            >
               {e.text}
             </span>
             <span className="text-right text-xs text-faint">{relativeTime(e.ts, now)}</span>

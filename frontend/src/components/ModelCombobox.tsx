@@ -226,7 +226,7 @@ export function ModelCombobox({
         <p className="m-0 text-xs text-warn">{error} — you can still type a model id.</p>
       ) : (
         (hint || selected) && (
-          <p className="m-0 truncate text-xs text-faint">
+          <p className="m-0 text-xs text-faint">
             {[hint, selected && price(selected) && `${price(selected)} per 1M tokens`]
               .filter(Boolean)
               .join(" · ")}

@@ -69,6 +69,7 @@ const unitText = (abbr: string, from: number, to = from) =>
 export function logEntries(eventsNewestFirst: JobEvent[], unitAbbr: string): LogEntry[] {
   const out: LogEntry[] = [];
   let run: { kind: "saved" | "skipped"; first: number; last: number; entry: LogEntry } | null = null;
+  const approvals = new WeakMap<LogEntry, { n: number; lo: number; hi: number }>();
 
   eventsNewestFirst.forEach((e, i) => {
     const unit = e.chapter_index ?? 0;
@@ -103,9 +104,23 @@ export function logEntries(eventsNewestFirst: JobEvent[], unitAbbr: string): Log
     run = null;
 
     switch (e.event) {
-      case "chunk_reviewed":
-        out.push({ ...base, kind: "done", unit: at, text: "Approved by reviewer" });
+      case "chunk_reviewed": {
+        // one row for a series of approvals: "Approved by reviewer ×12"
+        const prev = out[out.length - 1];
+        const series = prev && approvals.get(prev);
+        if (series) {
+          series.n += 1;
+          series.lo = Math.min(series.lo, unit);
+          series.hi = Math.max(series.hi, unit);
+          prev.unit = unitText(unitAbbr, series.lo, series.hi);
+          prev.text = `Approved by reviewer ×${series.n}`;
+          break;
+        }
+        const entry: LogEntry = { ...base, kind: "done", unit: at, text: "Approved by reviewer" };
+        approvals.set(entry, { n: 1, lo: unit, hi: unit });
+        out.push(entry);
         break;
+      }
       case "chunk_rejected": {
         const issues = (e.data?.issues as string[] | undefined) ?? [];
         out.push({
