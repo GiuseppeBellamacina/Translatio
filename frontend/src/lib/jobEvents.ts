@@ -180,6 +180,13 @@ export function logEntries(eventsNewestFirst: JobEvent[], unitAbbr: string): Log
       case "error":
         out.push({ ...base, kind: "error", unit: e.chapter_index !== undefined ? at : null, text: e.message ?? "Error" });
         break;
+      case "harness": {
+        // notices of the MCP harness: waiting for a client, an answer refused or declined
+        const action = e.data?.action;
+        const problem = action === "refused" || action === "rejected";
+        out.push({ ...base, kind: problem ? "error" : "info", unit: null, text: e.message ?? "Harness" });
+        break;
+      }
       case "started":
       case "queued":
       case "cancelled":

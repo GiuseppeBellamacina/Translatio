@@ -71,6 +71,8 @@ async def _fetch(
     match provider_type:
         case "fake":
             return [ModelOption("fake-meow", "fake-meow (offline test provider)")]
+        case "harness":
+            return [ModelOption("harness", "harness (the model of the connected MCP client)")]
         case "openai":
             client = AsyncOpenAI(api_key=api_key, base_url=base_url or None)
             ids = [m.id async for m in client.models.list()]

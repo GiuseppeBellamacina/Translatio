@@ -1,0 +1,16 @@
+# The MCP server in Docker, for a harness that launches it over stdio. Normally the harness
+# runs it directly (see mcp-server/README.md); with Docker, files are exchanged through
+# ${TRANSLATIO_MCP_FILES:-./data/mcp} (relative paths in upload_book/download_translation):
+#   docker compose -f docker-compose.yml -f docker-compose.mcp.yml build mcp
+#   docker compose -f docker-compose.yml -f docker-compose.mcp.yml run --rm -T mcp
+services:
+  mcp:
+    build: ./mcp-server
+    profiles: ["mcp"]  # not started by `up`: the harness starts it
+    stdin_open: true
+    environment:
+      - TRANSLATIO_URL=http://backend:8000
+      - TRANSLATIO_WEB_URL=http://localhost:3000
+      - TRANSLATIO_MCP_ROOT=/files
+    volumes:
+      - ${TRANSLATIO_MCP_FILES:-./data/mcp}:/files

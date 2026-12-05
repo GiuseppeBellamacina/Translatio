@@ -12,6 +12,7 @@ queue. The parts:
 ``jobs`` is the one service the API uses; ``reset`` gives a fresh state at app startup.
 """
 
+from app.harness import bridge
 from app.jobs.events import FINAL, EventBus
 from app.jobs.models import RunConfig
 from app.jobs.queue import QueueRepository
@@ -31,6 +32,8 @@ class JobsService:
         self.knowledge = KnowledgeRegistry()  # live glossary/compendium stores
         self.scheduler = QueueScheduler(self.queue, self.events, self.knowledge)
         self.runner = self.scheduler.runner
+        bridge.reset()  # harness requests belong to this app run
+        bridge.listener = self.events.publish  # its notices go to the book's log
 
     async def enqueue(
         self,

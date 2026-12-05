@@ -1,4 +1,4 @@
-import { FlaskConical, Server, Sparkles } from "lucide-react";
+import { FlaskConical, Plug, Server, Sparkles } from "lucide-react";
 import anthropic from "@lobehub/icons-static-svg/icons/anthropic.svg?raw";
 import cohere from "@lobehub/icons-static-svg/icons/cohere.svg?raw";
 import deepseek from "@lobehub/icons-static-svg/icons/deepseek.svg?raw";
@@ -102,7 +102,13 @@ export function ProviderLogo({
 
   if (!vendor) {
     const Icon =
-      providerType === "fake" ? FlaskConical : providerType === "custom" ? Server : Sparkles;
+      providerType === "fake"
+        ? FlaskConical
+        : providerType === "custom"
+          ? Server
+          : providerType === "harness"
+            ? Plug
+            : Sparkles;
     return <Icon className={size} aria-hidden="true" strokeWidth={1.8} />;
   }
   const { svg, name } = LOGOS[vendor];

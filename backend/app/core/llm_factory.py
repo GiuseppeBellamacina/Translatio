@@ -7,6 +7,7 @@ Supported providers:
 - ollama: Local Ollama instance
 - custom: Any OpenAI-compatible API endpoint
 - fake: Deterministic test provider (wraps sentences with BAU.../...MIAO)
+- harness: no API: an MCP client (e.g. Claude Code) answers every call (app/harness)
 
 Resilience: an optional client-side rate limiter (requests per second) throttles
 calls, and the provider SDKs retry 429/5xx with exponential backoff (``max_retries``).
@@ -124,6 +125,11 @@ def create_llm(config: LLMConfig) -> BaseChatModel:
 
             return FakeChatModel(model_name=config.model or "fake-meow")
 
+        case "harness":
+            from app.harness.llm import HarnessChatModel
+
+            return HarnessChatModel(model_name=config.model or "harness")
+
         case "openai":
             from langchain_openai import ChatOpenAI
 
@@ -201,6 +207,16 @@ def structured_chain(
 
 async def test_llm_connection(config: LLMConfig) -> dict[str, Any]:
     """Test if an LLM config works by sending a simple ping."""
+    if config.provider == "harness":  # a ping would wait for the harness: report its state
+        from app.harness import bridge
+
+        state = bridge.status()
+        if state["connected"]:
+            return {"success": True, "response": "A harness is connected through MCP"}
+        return {
+            "success": False,
+            "error": "No harness connected: start your MCP client (see mcp-server/README.md)",
+        }
     try:
         llm = create_llm(config)
         response = await llm.ainvoke("Say 'ok' and nothing else.")
