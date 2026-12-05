@@ -12,6 +12,11 @@ providers:
   - name: fake
     type: fake
 
+  # No API key: the MCP client connected through mcp-server/ (e.g. Claude Code) is the model
+  - name: Harness (MCP)
+    type: harness
+    default_model: harness
+
 translation:
   max_concurrency: 2
   requests_per_second: 0.5

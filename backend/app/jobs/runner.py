@@ -15,6 +15,7 @@ from app.core.encryption import decrypt_api_key
 from app.core.llm_factory import LLMConfig, create_llm
 from app.db.database import async_session
 from app.db.models import Book, BookStatus, ProviderConfig
+from app.harness import bridge, current_book
 from app.jobs.events import FINAL, EventBus, client_message
 from app.jobs.models import RunConfig
 from app.knowledge.store import KnowledgeRegistry
@@ -110,6 +111,7 @@ class JobRunner:
                 return await ocr.read(image, boxes, "easyocr", code)
 
         self.events.reset_log(book_id)
+        harness_book = current_book.set(book_id)  # a harness request names its book
         store = JobStore(book_id)
         status, output_path, error = BookStatus.failed, None, None
         final_message: dict | None = None
@@ -212,6 +214,8 @@ class JobRunner:
                     book_id, {"event": "error", "message": f"Translation failed: {e}"}
                 )
         finally:
+            bridge.drop_book(book_id)
+            current_book.reset(harness_book)
             for knowledge_store in held:
                 self.knowledge.release(knowledge_store)
             self.active.pop(book_id, None)
