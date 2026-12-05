@@ -37,7 +37,13 @@ from app.db.models import (
 )
 from app.jobs import jobs
 from app.services.chunker import make_chunker
-from app.services.cost_estimator import DEFAULT_MODELS, TokenProfile, estimate, profile_document
+from app.services.cost_estimator import (
+    DEFAULT_MODELS,
+    TokenProfile,
+    estimate,
+    extrapolate,
+    profile_document,
+)
 from app.services.documents import open_document
 from app.services.html_processor import extract_visible_text
 from app.services.manga.document import IMAGES, MangaDocument, cache_dir
@@ -363,6 +369,8 @@ async def estimate_cost(
             book.token_profile = cached
             await db.commit()
     profile = TokenProfile(**{k: v for k, v in cached.items() if k != "chunk_tokens"})
+    # pages not read yet: counted like the read ones, and their reading priced apart
+    profile = extrapolate(profile, unread, chunk_tokens)
     language = target_language or book.target_language
     prices = await get_prices(force_refresh=refresh_prices)
 
@@ -388,10 +396,10 @@ async def estimate_cost(
                     reasoning=False,
                 )
         if price is None:
-            return {**estimate(profile, prices, language, {}), "unread_pages": unread}
+            return {**estimate(profile, prices, language, {}, unread), "unread_pages": unread}
         single = PriceTable({model: price}, prices.fetched_at, prices.source)
         return {
-            **estimate(profile, single, language, {price.provider: [model]}),
+            **estimate(profile, single, language, {price.provider: [model]}, unread),
             "unread_pages": unread,
         }
 
@@ -403,7 +411,7 @@ async def estimate_cost(
     for provider in providers.scalars():
         if provider.provider_type in models and provider.default_model:
             models[provider.provider_type].append(provider.default_model)
-    return {**estimate(profile, prices, language, models), "unread_pages": unread}
+    return {**estimate(profile, prices, language, models, unread), "unread_pages": unread}
 
 
 @router.get("/books/{book_id}/download")

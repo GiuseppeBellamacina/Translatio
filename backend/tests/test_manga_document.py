@@ -147,7 +147,10 @@ async def test_estimate_waits_for_the_pages_to_be_read(tmp_path, monkeypatch, db
         with open(path, "rb") as f:
             book = client.post("/api/upload", files={"file": ("ch1.cbz", f)}).json()
         before = client.get(f"/api/books/{book['id']}/estimate").json()
-        assert before["unread_pages"] == 2 and before["profile"]["source_tokens"] == 0
+        # nothing read: a typical page's text, and the reading priced apart
+        assert before["unread_pages"] == 2 and before["profile"]["source_tokens"] == 260
+        ocr = {m["provider"]: m["ocr"]["input_tokens"] for m in before["models"]}
+        assert ocr["openai"] == 3000 and ocr["anthropic"] > 3000  # its tokenizer counts more
         with sqlite3.connect(settings.db_path) as conn:
             sql = "select original_path from books where id = ?"
             (upload,) = conn.execute(sql, (book["id"],)).fetchone()
@@ -155,6 +158,7 @@ async def test_estimate_waits_for_the_pages_to_be_read(tmp_path, monkeypatch, db
         [e async for e in doc.prepare(reader, asyncio.Event())]
         after = client.get(f"/api/books/{book['id']}/estimate").json()
         assert after["unread_pages"] == 0 and after["profile"]["source_tokens"] > 0
+        assert all(m["ocr"] is None for m in after["models"])
 
 
 def test_lettering_case_follows_most_letters():

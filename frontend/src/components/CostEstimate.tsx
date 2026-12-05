@@ -92,8 +92,10 @@ export function CostEstimate({ bookId }: { bookId: number }) {
       </p>
       {estimate.unread_pages > 0 && (
         <p className="m-0 text-[13px] text-warn">
-          Manga: {estimate.unread_pages} pages not read yet. Their text, and so its cost, is known only after the
-          OCR at the start of the run (a vision model adds one call per page or two).
+          Manga: {estimate.unread_pages} {estimate.unread_pages === 1 ? "page" : "pages"} not read yet,
+          counted like {estimate.unread_pages < profile.units ? "the pages read so far" : "a typical page"}: the
+          real text is known after the OCR at the start of the run. Reading them with a vision model costs
+          the “OCR” amount; the local OCR is free.
         </p>
       )}
 
@@ -133,6 +135,14 @@ export function CostEstimate({ bookId }: { bookId: number }) {
                     title={`~${formatTokens(usage.input_tokens)} input · ~${formatTokens(usage.output_tokens)} output tokens`}
                   >
                     {formatCost(usage.cost)}
+                    {m.ocr && (
+                      <span
+                        className="block font-sans text-[11px] text-faint"
+                        title={`Reading the pages with this model: ~${formatTokens(m.ocr.input_tokens)} input · ~${formatTokens(m.ocr.output_tokens)} output tokens`}
+                      >
+                        + {formatCost(m.ocr.cost)} OCR
+                      </span>
+                    )}
                   </td>
                 </tr>
               );

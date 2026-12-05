@@ -280,6 +280,8 @@ export interface ModelEstimate {
   reasoning: boolean;
   with_review: ModelUsage;
   without_review: ModelUsage;
+  /** manga: reading the unread pages with this model as the vision OCR (null: none left) */
+  ocr: ModelUsage | null;
 }
 
 export interface CostEstimate {
@@ -293,7 +295,7 @@ export interface CostEstimate {
   target_language: string;
   prices_fetched_at: number;
   prices_source: "live" | "cache" | "stale-cache" | "bundled";
-  /** manga pages without OCR yet: not in the estimate */
+  /** manga pages without OCR yet: counted like the read ones (a typical page before any) */
   unread_pages: number;
   models: ModelEstimate[];
 }

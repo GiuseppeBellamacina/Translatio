@@ -9,12 +9,15 @@ will translate) plus the measured size of the pipeline's prompts; per chunk:
   when rejected)
 - retries:   a share of rejected chunks is translated and reviewed again
 - analysis:  one call on the first substantial unit
+- manga:     pages not read yet count like the pages read so far (or ``PAGE_TOKENS`` each
+  before any), and reading them with a vision model is priced apart (``ocr``)
 
 Approximations, all module constants: target-language expansion, rejection
 rate, Claude's tokenizer producing more tokens than OpenAI's for the same text,
 and reasoning models' thinking tokens (billed as output).
 """
 
+import math
 from dataclasses import asdict, dataclass
 
 from app.agents.analyzer import ANALYSIS_PROMPT
@@ -24,6 +27,7 @@ from app.services.chunker import SmartChunker
 from app.services.documents import Document
 from app.services.pricing import ModelPrice, PriceTable
 from app.services.translation_service import (
+    ANALYSIS_MAX_CHARS,
     analysis_text,
     lead_context_for,
     trail_context_for,
@@ -41,6 +45,10 @@ JSON_OVERHEAD = 80  # structured-output wrapping, new_terms, compendium_updates
 ANALYSIS_OUTPUT = 600
 TOKENIZER_FACTOR = {"anthropic": 1.15, "openai": 1.0}  # vs the chars/4 estimate
 REASONING_FACTOR = 1.0  # extra thinking tokens per visible output token
+PAGE_TOKENS = 130  # text of a manga page not read yet (about eight bubbles)
+CONTEXT_SHARE = 0.3  # context tokens per source token, for pages not read yet
+OCR_INPUT_TOKENS = 1500  # per page: about 1.3 sheets of crops (image tokens) and the prompt
+OCR_OUTPUT_TOKENS = 250  # per page: the transcriptions, as JSON
 
 DEFAULT_MODELS = {
     "openai": [
@@ -102,6 +110,30 @@ def profile_document(doc: Document, chunker: SmartChunker) -> TokenProfile:
     return TokenProfile(len(doc.units), chunks, source, context, analysis)
 
 
+def extrapolate(profile: TokenProfile, unread: int, chunk_tokens: int) -> TokenProfile:
+    """A manga's profile with its ``unread`` pages counted like the pages read so far."""
+    read = profile.units - unread
+    if not unread:
+        return profile
+    if read and profile.source_tokens:
+        factor = profile.units / read
+        return TokenProfile(
+            profile.units,
+            math.ceil(profile.chunks * factor),
+            round(profile.source_tokens * factor),
+            round(profile.context_tokens * factor),
+            profile.analysis_tokens,
+        )
+    source = profile.units * PAGE_TOKENS
+    return TokenProfile(
+        profile.units,
+        math.ceil(source / chunk_tokens),
+        source,
+        round(source * CONTEXT_SHARE),
+        min(source, ANALYSIS_MAX_CHARS // 4),
+    )
+
+
 def usage(profile: TokenProfile, target_language: str, review: bool) -> Usage:
     chunker = SmartChunker()
     expansion = EXPANSION.get(target_language.strip().lower(), DEFAULT_EXPANSION)
@@ -151,8 +183,11 @@ def estimate(
     prices: PriceTable,
     target_language: str,
     models: dict[str, list[str]] | None = None,
+    ocr_pages: int = 0,
 ) -> dict:
-    """Cost of translating the book with each listed model, with and without review."""
+    """Cost of translating the book with each listed model, with and without review; with
+    ``ocr_pages``, also of reading those manga pages with it (``ocr``)."""
+    ocr = Usage(ocr_pages * OCR_INPUT_TOKENS, ocr_pages * OCR_OUTPUT_TOKENS)
     with_review = usage(profile, target_language, review=True)
     without_review = usage(profile, target_language, review=False)
     rows = []
@@ -170,6 +205,7 @@ def estimate(
                     "reasoning": price.reasoning,
                     "with_review": model_cost(with_review, price),
                     "without_review": model_cost(without_review, price),
+                    "ocr": model_cost(ocr, price) if ocr_pages else None,
                 }
             )
     rows.sort(key=lambda r: r["with_review"]["cost"])

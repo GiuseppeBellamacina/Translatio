@@ -141,3 +141,14 @@ def test_estimate_endpoint(db, sample_epub):
     providers = {r["provider"] for r in data["models"]}
     assert providers == {"openai", "anthropic"}
     assert all(r["with_review"]["cost"] > r["without_review"]["cost"] > 0 for r in data["models"])
+
+
+def test_unread_manga_pages_count_like_the_read_ones():
+    from app.services.cost_estimator import PAGE_TOKENS, TokenProfile, extrapolate
+
+    read_half = TokenProfile(units=10, chunks=2, source_tokens=1000, context_tokens=200,
+                             analysis_tokens=900)  # fmt: skip
+    assert extrapolate(read_half, 0, 1000) == read_half
+    assert extrapolate(read_half, 5, 1000) == TokenProfile(10, 4, 2000, 400, 900)
+    unread = extrapolate(TokenProfile(10, 0, 0, 0, 0), 10, 1000)
+    assert unread.source_tokens == 10 * PAGE_TOKENS and unread.chunks == 2

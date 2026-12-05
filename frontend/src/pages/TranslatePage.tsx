@@ -128,7 +128,14 @@ export function TranslatePage() {
     };
   }, [lastMessage, id, navigate]);
 
-  const totalCost = useRunCost(id, providerId, model, enableReview, reviewModel);
+  const totalCost = useRunCost(
+    id,
+    providerId,
+    model,
+    enableReview,
+    reviewModel,
+    book?.manga ? settings.ocrModel : "",
+  );
   const chunks = useMemo(() => liveChunks(events), [events]);
 
   if (!book) {
