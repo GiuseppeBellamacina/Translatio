@@ -1,0 +1,462 @@
+"""The Translatio MCP server: the connected MCP client is the language model of Translatio.
+
+Translatio runs as usual (pipeline, checkpoints, glossary, compendium, the site's live
+view); a provider of type ``harness`` sends every model call to this server's client
+instead of an API. The client takes a request (``next_request``), answers it as the model
+would (``submit_response``), and so on until the book is done; it can also upload books,
+start runs, follow them and download the translated file.
+
+Environment: ``TRANSLATIO_URL`` (the backend, default http://localhost:8000),
+``TRANSLATIO_WEB_URL`` (the site, default http://localhost:3000), ``TRANSLATIO_MCP_ROOT``
+(the folder relative paths are read from and written to, default the working directory).
+"""
+
+import argparse
+import base64
+import hashlib
+import json
+import logging
+import os
+import time
+from pathlib import Path
+from typing import Any, Literal
+
+from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from translatio_mcp.client import Translatio, TranslatioError
+
+INSTRUCTIONS = """\
+Translatio translates EPUB/PDF books and manga with an LLM pipeline (analysis, translation,
+review, glossary, compendium, doubt review). Through this server YOU are that LLM: Translatio
+makes no API call, it hands you each model call as a request.
+
+How to translate a book:
+1. upload_book(path) (or list_books for one already uploaded), then
+   start_translation(book_id, target_language).
+2. Loop: next_request() -> do exactly what the request's SYSTEM and USER messages ask, as the
+   model would -> submit_response(request_id, result) with a JSON object matching the
+   request's response schema. Keep looping until next_request says nothing is translating.
+   When it says Translatio is busy without a request, just call it again.
+3. download_translation(book_id) saves the translated file locally.
+
+Rules for the answers: translate faithfully and completely (never summarise or skip text),
+keep the paragraph count and every inline placeholder (<1>...</1>, <2/>) exactly as the
+request demands, and fill the schema's fields as described. A refused answer comes back with
+the errors: fix it and submit again with the same request_id. Use reject_request only for a
+request you really cannot answer. The user follows the progress live on the Translatio site.
+"""
+
+logging.getLogger("httpx").setLevel(logging.WARNING)  # stderr is the client's log
+
+server = MCPServer("translatio", instructions=INSTRUCTIONS)
+api = Translatio()
+WEB_URL = os.environ.get("TRANSLATIO_WEB_URL", "http://localhost:3000").rstrip("/")
+
+# Texts already shown in this session (system prompts, schemas): repeated ones are elided
+_shown: dict[str, str] = {}
+_names: dict[int, str] = {}  # book id -> file name
+
+
+def _root() -> Path:
+    return Path(os.environ.get("TRANSLATIO_MCP_ROOT") or os.getcwd())
+
+
+def _path(path: str) -> Path:
+    resolved = Path(path).expanduser()
+    return resolved if resolved.is_absolute() else _root() / resolved
+
+
+async def _call(coro):
+    try:
+        return await coro
+    except TranslatioError as e:
+        raise ToolError(str(e)) from e
+
+
+async def _book_name(book_id: int | None) -> str:
+    if book_id is None:
+        return "no book"
+    if book_id not in _names:
+        try:
+            _names[book_id] = (await api.book(book_id))["filename"]
+        except TranslatioError:
+            return f"book {book_id}"
+    return f'book {book_id} "{_names[book_id]}"'
+
+
+def _units(book: dict) -> str:
+    name = "pages" if book.get("manga") or book["filename"].lower().endswith(".pdf") else "chapters"
+    return f"{book.get('translated_chapters', 0)}/{book['total_chapters']} {name}"
+
+
+def _progress_line(progress: dict, name: str) -> str:
+    line = (
+        f"{name}: {progress['status']}, {progress['completed_units']}/{progress['total_units']} "
+        "units done"
+    )
+    if progress.get("in_flight"):
+        line += f", in progress: {', '.join(str(i + 1) for i in progress['in_flight'][:5])}"
+    if progress.get("failed_units"):
+        line += f", failed: {', '.join(str(i + 1) for i in progress['failed_units'][:5])}"
+    if progress.get("eta_seconds"):
+        line += f", about {max(1, round(progress['eta_seconds'] / 60))} min left"
+    return line
+
+
+# --- rendering a request for the model ---
+
+
+def _once(label: str, text: str, request_id: str, compact: bool) -> str:
+    """The text, or a pointer to the request that showed it already in this session."""
+    key = hashlib.sha1(text.encode()).hexdigest()
+    first = _shown.setdefault(key, request_id)
+    if compact and first != request_id:
+        return (
+            f"(identical to the {label} of request {first}, shown earlier in this session; "
+            f'show_request("{request_id}") prints it again)'
+        )
+    return text
+
+
+def render(request: dict, book: str, compact: bool = True) -> list[Any]:
+    """A request as text (and images), with the way to answer it."""
+    rid = request["id"]
+    schema = request.get("schema_name")
+    out: list[Any] = []
+    lines = [
+        f"REQUEST {rid} · {request['kind']} · {book}"
+        + (f" · offered {request['taken']} times" if request.get("taken", 1) > 1 else ""),
+        (
+            f'Answer with submit_response(request_id="{rid}", result=<a JSON object matching '
+            f"the {schema} schema below>)."
+            if schema
+            else f'Answer with submit_response(request_id="{rid}", result="<your reply as text>").'
+        )
+        + " Your answer is the model's output: follow the instructions exactly.",
+    ]
+    if request.get("last_error"):
+        lines.append(f"A previous answer was refused: {request['last_error']}")
+    for message in request["messages"]:
+        role = message["role"].upper()
+        texts = [p["text"] for p in message["content"] if p["type"] == "text"]
+        text = "\n".join(texts)
+        if role == "SYSTEM":
+            text = _once("system instructions", text, rid, compact)
+        lines.append(f"\n===== {role} =====\n{text}")
+        images = [p for p in message["content"] if p["type"] == "image"]
+        if images:
+            out.append("\n".join(lines))
+            lines = []
+            for part in images:
+                fmt = part["mime_type"].split("/")[-1]
+                out.append(Image(data=base64.b64decode(part["data"]), format=fmt))
+    if request.get("response_schema"):
+        schema_text = json.dumps(
+            request["response_schema"], ensure_ascii=False, separators=(",", ":")
+        )
+        lines.append(
+            f"\n===== RESPONSE SCHEMA: {schema} =====\n"
+            + _once(f"{schema} schema", schema_text, rid, compact)
+        )
+    out.append("\n".join(lines))
+    return out
+
+
+async def _idle_message() -> str:
+    """No request waiting: is Translatio busy (call again) or is everything done?"""
+    queue = await api.queue()
+    items = queue["items"]
+    active = [i for i in items if i["status"] == "running"]
+    waiting = [i for i in items if i["status"] == "pending"] if queue["running"] else []
+    if active or waiting:
+        lines = [
+            "No request right now: Translatio is working on its side. Call next_request again."
+        ]
+        for item in active + waiting:
+            lines.append(
+                f"- book {item['book_id']} \"{item['filename']}\": {item['status']}, "
+                f"{item['completed_units']}/{item['total_units']} units"
+            )
+        return "\n".join(lines)
+    lines = ["Nothing is translating: there is no work for you now."]
+    done = [i for i in items if i["status"] in ("done", "failed")]
+    paused = [i for i in items if i["status"] == "paused"]
+    for item in done[-5:]:
+        lines.append(
+            f"- book {item['book_id']} \"{item['filename']}\": {item['status']}"
+            + (" (download_translation saves it)" if item["status"] == "done" else "")
+        )
+    if paused:
+        lines.append(f"{len(paused)} book(s) paused: resume_translations() runs them again.")
+    return "\n".join(lines)
+
+
+# --- tools ---
+
+
+@server.tool(structured_output=False)
+async def translatio_status() -> str:
+    """Whether Translatio is reachable, the harness requests waiting, and the queue."""
+    health = await _call(api.json("GET", "/health"))
+    harness = await _call(api.harness())
+    queue = await _call(api.queue())
+    lines = [
+        f"Translatio at {api.base_url}: {health.get('status')}. Site: {WEB_URL}",
+        f"Harness requests: {harness['waiting']} waiting, {harness['working']} taken, "
+        f"{harness['answered']} answered in this run of the server.",
+        f"Queue: {'running' if queue['running'] else 'stopped'}",
+    ]
+    for item in queue["items"]:
+        lines.append(
+            f"- book {item['book_id']} \"{item['filename']}\": {item['status']}, "
+            f"{item['completed_units']}/{item['total_units']} units"
+        )
+    return "\n".join(lines)
+
+
+@server.tool(structured_output=False)
+async def list_books() -> str:
+    """The books uploaded to Translatio, newest first, with their status and progress."""
+    books = await _call(api.books())
+    if not books:
+        return "No books yet: upload one with upload_book(path)."
+    return "\n".join(
+        f"- book {b['id']} \"{b['filename']}\": {b['status']}, {_units(b)}, "
+        f"{b['source_language']} → {b['target_language']}" + (" (manga)" if b.get("manga") else "")
+        for b in books
+    )
+
+
+@server.tool(structured_output=False)
+async def upload_book(path: str) -> str:
+    """Upload a book from this machine: an .epub, .pdf, .cbz/.zip (manga), or a folder of
+    manga page images. Relative paths are read from the server's working folder."""
+    file = _path(path)
+    if not file.exists():
+        raise ToolError(f"{file} does not exist")
+    book = await _call(api.upload(file))
+    _names[book["id"]] = book["filename"]
+    return (
+        f"Uploaded as book {book['id']} \"{book['filename']}\": {_units(book)}, "
+        f"source language {book['source_language']}"
+        + (" (manga: the pages are read with OCR first)" if book.get("manga") else "")
+        + f". Start it with start_translation({book['id']}, target_language=...). "
+        f"Site: {WEB_URL}/translate/{book['id']}"
+    )
+
+
+@server.tool(structured_output=False)
+async def start_translation(
+    book_id: int,
+    target_language: str | None = None,
+    source_language: str | None = None,
+    style_instructions: str = "",
+    review: bool = True,
+    restart: bool = False,
+    doubt_review: bool = True,
+    reflow_pdf: bool = False,
+    ocr: Literal["harness", "local"] = "harness",
+) -> str:
+    """Translate (or resume) a book with you as the model: it joins Translatio's queue.
+
+    target_language/source_language: e.g. "italian", "english" (default: the book's own).
+    review: a second pass checks each translated chunk. restart: discard saved progress.
+    ocr (manga only): "harness" = you read the page lettering from images; "local" = the
+    OCR of Translatio's ML service.
+    Then call next_request() in a loop.
+    """
+    book = await _call(api.book(book_id))
+    provider = await _call(api.harness_provider())
+    config = {
+        "provider_id": provider["id"],
+        "model": "harness",
+        "enable_review": review,
+        "doubt_review": doubt_review,
+        "restart": restart,
+        "reflow_pdf": reflow_pdf,
+        "style_instructions": style_instructions,
+        "source_language": source_language,
+        "target_language": target_language,
+        "ocr_model": "harness" if book.get("manga") and ocr == "harness" else "",
+    }
+    await _call(api.enqueue([book_id], config))
+    _names[book_id] = book["filename"]
+    target = target_language or book["target_language"]
+    return (
+        f'Book {book_id} "{book["filename"]}" queued: {source_language or book["source_language"]}'
+        f" → {target}, provider \"{provider['name']}\". Now call next_request() in a loop and "
+        f"answer every request. The user can follow it at {WEB_URL}/translate/{book_id}"
+    )
+
+
+@server.tool(structured_output=False)
+async def next_request(
+    wait_seconds: int = 25, max_requests: int = 1, book_id: int | None = None, compact: bool = True
+) -> list[Any]:
+    """Take the next model call Translatio needs you to answer (waits up to wait_seconds).
+
+    max_requests > 1 takes several at once (to answer them in parallel, e.g. with
+    sub-agents). book_id limits to one book. compact: system instructions and schemas you
+    were already shown in this session are replaced by a pointer (show_request prints
+    them again). A taken request is yours for 10 minutes, then offered again.
+    """
+    wait = max(0, min(wait_seconds, 30))
+    taken = await _call(api.take(max(1, min(max_requests, 10)), wait, book_id))
+    if not taken["requests"]:
+        return [await _call(_idle_message())]
+    out: list[Any] = []
+    for request in taken["requests"]:
+        out.extend(render(request, await _book_name(request["book_id"]), compact))
+    return out
+
+
+@server.tool(structured_output=False)
+async def submit_response(request_id: str, result: dict[str, Any] | list[Any] | str) -> str:
+    """Answer a request: result is a JSON object matching its response schema (text for a
+    request without one). A wrong answer is refused with the errors: fix it and resubmit."""
+    response = await _call(api.answer(request_id, result))
+    if response.status_code == 404:
+        return (
+            f"Request {request_id} is gone: already answered, or its book was paused. "
+            "Call next_request()."
+        )
+    if response.status_code == 422:
+        detail = response.json()["detail"]
+        errors = "\n".join(
+            f"- {'.'.join(map(str, e['loc'])) or '(root)'}: {e['msg']}" for e in detail["errors"]
+        )
+        return (
+            f"REFUSED: {detail['message']}\n{errors}\nFix the answer and call "
+            f'submit_response("{request_id}", ...) again.'
+        )
+    if response.status_code != 200:
+        raise ToolError(f"Answer not accepted: HTTP {response.status_code}: {response.text[:300]}")
+    accepted = response.json()
+    line = f"Accepted ({accepted['kind']})."
+    if accepted.get("book_id") is not None:
+        progress = await _call(api.progress(accepted["book_id"]))
+        line += " " + _progress_line(progress, await _book_name(accepted["book_id"])) + "."
+    return line + " Call next_request() for the next one."
+
+
+@server.tool(structured_output=False)
+async def reject_request(request_id: str, reason: str) -> str:
+    """Decline a request you cannot answer: the call fails (Translatio may ask again,
+    then leaves that part untranslated, to retry on a later resume)."""
+    response = await _call(api.reject(request_id, reason))
+    if response.status_code == 404:
+        return f"Request {request_id} is gone already."
+    return f"Request {request_id} rejected."
+
+
+@server.tool(structured_output=False)
+async def release_request(request_id: str) -> str:
+    """Give back a request you took without answering: it is offered again at once."""
+    response = await _call(api.release(request_id))
+    if response.status_code == 404:
+        return f"Request {request_id} is gone already."
+    return f"Request {request_id} released."
+
+
+@server.tool(structured_output=False)
+async def show_request(request_id: str) -> list[Any]:
+    """A pending request again, in full (system instructions and schema included)."""
+    request = await _call(api.get_request(request_id))
+    if request is None:
+        return [f"Request {request_id} is gone: already answered, or its book was paused."]
+    return render(request, await _book_name(request["book_id"]), compact=False)
+
+
+@server.tool(structured_output=False)
+async def get_progress(book_id: int, events: int = 15) -> str:
+    """A book's progress and its latest activity (what the site's activity log shows)."""
+    progress = await _call(api.progress(book_id))
+    lines = [_progress_line(progress, await _book_name(book_id))]
+    if progress.get("config"):
+        config = progress["config"]
+        lines.append(
+            f"Run: {config.get('source_language') or 'the book language'} → "
+            f"{config.get('target_language') or 'the book target'}"
+            f", model {config.get('model')}, review {'on' if config.get('enable_review') else 'off'}"
+        )
+    for event in progress.get("recent_events", [])[: max(0, events)]:
+        if not event.get("message"):
+            continue
+        at = time.strftime("%H:%M:%S", time.localtime(event.get("ts", 0)))
+        unit = f" [{event['chapter_index'] + 1}]" if event.get("chapter_index") is not None else ""
+        lines.append(f"{at} {event['event']}{unit}: {event['message']}")
+    lines.append(f"Site: {WEB_URL}/translate/{book_id}")
+    return "\n".join(lines)
+
+
+@server.tool(structured_output=False)
+async def pause_translation(book_id: int | None = None) -> str:
+    """Pause a book (or, without book_id, the whole queue); progress is kept."""
+    await _call(api.stop(book_id))
+    return (
+        "Paused; resume_translations() runs the paused books again."
+        if book_id is None
+        else f"Book {book_id} paused; resume_translations() or start_translation resumes it."
+    )
+
+
+@server.tool(structured_output=False)
+async def resume_translations() -> str:
+    """Run the paused books of the queue again, from their saved progress."""
+    await _call(api.resume())
+    return "Queue running. Call next_request() in a loop."
+
+
+@server.tool(structured_output=False)
+async def download_translation(book_id: int, destination: str | None = None) -> str:
+    """Save a translated book on this machine. destination: a folder or a file path
+    (relative to the server's working folder); default: the working folder."""
+    name, content = await _call(api.download(book_id))
+    target = _path(destination) if destination else _root()
+    if target.is_dir() or (destination or "").endswith(("/", "\\")):
+        target = target / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content)
+    return f"Saved {target} ({len(content) / 1024:.0f} KB)."
+
+
+# --- prompts ---
+
+
+@server.prompt()
+def translate_book(path: str, target_language: str = "italian") -> str:
+    """Translate a book end to end with Translatio, you being the model."""
+    return f"""Translate the book at {path} into {target_language} with Translatio, acting as \
+its language model through the translatio MCP tools:
+
+1. upload_book("{path}") (if list_books shows it already, use that book), then
+   start_translation(book_id, target_language="{target_language}").
+2. Loop without stopping: next_request(), do exactly what it asks, submit_response(...) with
+   JSON matching its schema. Translate faithfully and completely. When next_request says
+   Translatio is working, call it again; stop only when it says nothing is translating.
+3. download_translation(book_id) and tell me where the file was saved.
+
+Do not ask me for confirmation between requests: I follow the progress on the Translatio site."""
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--transport", choices=["stdio", "streamable-http"], default="stdio", help="default: stdio"
+    )
+    parser.add_argument("--url", help="Translatio's backend (default: $TRANSLATIO_URL)")
+    parser.add_argument("--host", default="127.0.0.1", help="streamable-http only")
+    parser.add_argument("--port", type=int, default=8765, help="streamable-http only")
+    args = parser.parse_args()
+    if args.url:
+        global api
+        api = Translatio(args.url)
+    if args.transport == "stdio":
+        server.run()
+    else:
+        server.run(transport="streamable-http", host=args.host, port=args.port)
+
+
+if __name__ == "__main__":
+    main()

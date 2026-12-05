@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "translatio": {
+      "command": "uv",
+      "args": ["run", "--quiet", "--project", "mcp-server", "translatio-mcp"],
+      "env": {
+        "TRANSLATIO_URL": "http://localhost:8000",
+        "TRANSLATIO_WEB_URL": "http://localhost:3000"
+      }
+    }
+  }
+}

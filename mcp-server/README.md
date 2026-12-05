@@ -1,0 +1,115 @@
+# translatio-mcp
+
+An [MCP](https://modelcontextprotocol.io) server that makes an MCP client — Claude Code, or any
+other agent harness — the language model of Translatio. Translatio makes no API call and needs
+no API key: every model call of its pipeline (book analysis, translation, review, doubt review,
+manga OCR) becomes a *request* that the harness takes, answers as the model would, and hands
+back. Everything else works as usual: checkpoints, glossary, compendium, the site's live view
+and activity log, the output file in the input's format.
+
+```text
+ Translatio pipeline ──ask──▶ /api/harness bridge ◀──next_request/submit_response── translatio-mcp ◀──MCP── harness
+        │                                                                                         (Claude Code, …)
+        └── the site (http://localhost:3000) shows progress, the requests waiting and those with the harness
+```
+
+## Setup
+
+Start Translatio as usual (`./run.ps1 start`). The backend must be reachable from where the
+MCP server runs (default `http://localhost:8000`).
+
+**Claude Code, in this repository**: the root `.mcp.json` declares the server, so just run
+`claude` in the repository and approve the `translatio` server. It needs
+[uv](https://docs.astral.sh/uv/) on the host (it installs the server's own Python and
+dependencies in `mcp-server/.venv`, nothing global).
+
+**Claude Code, anywhere else**:
+
+```bash
+claude mcp add translatio -- uv run --project /path/to/Translatio/mcp-server translatio-mcp
+```
+
+**Any other MCP client** (stdio): command `uv`, arguments
+`run --project /path/to/Translatio/mcp-server translatio-mcp`. For an HTTP client:
+`translatio-mcp --transport streamable-http [--port 8765]` serves `http://127.0.0.1:8765/mcp`.
+
+**In Docker** (no uv on the host), the client starts:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.mcp.yml run --rm -T mcp
+```
+
+Files are then exchanged through `data/mcp/` (or `$TRANSLATIO_MCP_FILES`): `upload_book` and
+`download_translation` take paths relative to it.
+
+| Variable | Default | |
+|---|---|---|
+| `TRANSLATIO_URL` | `http://localhost:8000` | the backend |
+| `TRANSLATIO_WEB_URL` | `http://localhost:3000` | the site, for the links the tools give |
+| `TRANSLATIO_MCP_ROOT` | working directory | where relative paths are read and written |
+
+## Use
+
+Ask the harness, for example in Claude Code:
+
+```text
+/mcp__translatio__translate_book books/novel.epub italian
+```
+
+or in your own words ("translate books/novel.epub into Italian with translatio"). The prompt
+and the server's instructions tell it the loop:
+
+1. `upload_book(path)` → `start_translation(book_id, target_language)` (or start it from the
+   site: pick the **Harness (MCP)** provider);
+2. `next_request()` → do what it asks → `submit_response(request_id, result)`, again and again
+   until `next_request` says nothing is translating;
+3. `download_translation(book_id)` saves the translated file next to the harness.
+
+Follow it on the site: the translate page shows an **MCP harness** card (connected or not,
+requests waiting and with the harness, answer refusals), the sidebar shows whether a harness
+is connected, and the activity log notes when the run waits for one.
+
+## Tools
+
+| Tool | |
+|---|---|
+| `translatio_status` | backend reachable, harness requests, queue |
+| `list_books`, `upload_book(path)` | books on the server; upload an EPUB/PDF/CBZ/ZIP or a folder of manga pages |
+| `start_translation(book_id, …)` | queue a book with the harness provider (languages, style, review, restart, manga OCR by the harness or local) |
+| `next_request(wait_seconds, max_requests, book_id, compact)` | take the next model call(s); long-polls up to 30 s |
+| `submit_response(request_id, result)` | answer: a JSON object matching the request's schema (text when it has none) |
+| `reject_request`, `release_request`, `show_request` | decline, give back, or print a request again in full |
+| `get_progress(book_id)` | progress and the latest activity, as on the site |
+| `pause_translation`, `resume_translations` | pause a book or the queue; run paused books again |
+| `download_translation(book_id, destination)` | save the translated file locally |
+
+Details:
+
+- **Answers are validated** against the call's schema; a wrong one comes back as `REFUSED`
+  with the errors, the request stays open and the harness fixes it.
+- **Leases**: a taken request is the harness's for 10 minutes, then offered again; a paused
+  book drops its requests.
+- **Fewer tokens** (`compact`, on by default): system instructions and schemas already shown in
+  the session are replaced by a pointer to the request that showed them (`show_request`
+  prints them again, e.g. after the harness compacted its context).
+- **Parallel work**: with the provider's *Concurrency* raised (Providers → Edit → Advanced
+  settings), several requests wait at once; `next_request(max_requests=N)` takes them together,
+  e.g. for sub-agents.
+- **Manga**: with OCR by the harness, page crops arrive as images in the request.
+- **Cost**: Translatio cannot price it; it is what your harness bills.
+
+## Without MCP
+
+The server is a thin client of the backend's REST routes, usable by any agent:
+
+- `GET /api/harness[?book_id=]` — state: connected, waiting/working/answered, the requests;
+- `POST /api/harness/next?limit=&wait=&book_id=` — take requests (messages, JSON schema);
+- `POST /api/harness/requests/{id}/answer` `{"result": …}` — 422 with the errors if wrong;
+- `POST /api/harness/requests/{id}/reject` `{"reason": …}`, `…/release`, `GET …/{id}`.
+
+## Development
+
+```bash
+cd mcp-server
+uv run --extra dev pytest        # tools against a mocked backend
+```
