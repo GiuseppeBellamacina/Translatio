@@ -13,7 +13,7 @@ from app.core.fake_llm import FakeChatModel
 from app.models.schemas import Transcription
 from app.services.manga.detect import detect
 from app.services.manga.metrics import edit_distance, iou, match, rates, score_page
-from app.services.manga.ocr import clean, is_sfx, read
+from app.services.manga.ocr import clean, is_sfx, looks_like_sfx, read
 from app.services.manga.vision import SHEET_HEIGHT
 from app.services.manga.vision import read as vision_read
 from app.services.manga.vision import sheets
@@ -194,3 +194,11 @@ async def test_vision_read_falls_back_to_single_boxes(monkeypatch):
 def test_sound_effects_in_brackets():
     assert is_sfx("[SLINK]") and is_sfx(" [DING DONG] ")
     assert not is_sfx("EHI!") and not is_sfx("[") and not is_sfx("[nota] e altro")
+
+
+def test_lettered_sound_effects_are_recognised_without_the_vision_ocr():
+    for text in ("TOSS", "DING DONG!", "SNIIIFF", "HAHAHA", "ドキドキ", "TOC TOC", "POW! WHAM!"):
+        assert looks_like_sfx(text, "caption"), text
+    assert not looks_like_sfx("BAM!", "dialogue")  # what a character says stays
+    for text in ("Intanto, alla stazione...", "MEANWHILE...", "NO!", "THE END", "2020", "1000"):
+        assert not looks_like_sfx(text, "caption"), text
