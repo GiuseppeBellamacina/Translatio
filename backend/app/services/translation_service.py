@@ -57,19 +57,27 @@ def analysis_text(doc: Document, max_chars: int = ANALYSIS_MAX_CHARS) -> str:
     return (text or longest)[:max_chars]
 
 
-def lead_context_for(doc: Document, index: int, chunker: SmartChunker) -> str:
-    """Last blocks of the previous unit: PDF sentences often continue on the next page."""
+BlocksOf = Callable[[int], list[TextBlock]]
+
+
+def lead_context_for(
+    doc: Document, index: int, chunker: SmartChunker, blocks: BlocksOf | None = None
+) -> str:
+    """Last blocks of the previous unit: PDF sentences often continue on the next page.
+    ``blocks``: the caller's cached extraction, if any (extracting a unit parses it again)."""
     if index == 0:
         return ""
-    tail = doc.blocks(index - 1, chunker)[-chunker.overlap_blocks :]
+    tail = (blocks or (lambda i: doc.blocks(i, chunker)))(index - 1)[-chunker.overlap_blocks :]
     return "\n\n".join(b.text for b in tail)
 
 
-def trail_context_for(doc: Document, index: int, chunker: SmartChunker) -> str:
+def trail_context_for(
+    doc: Document, index: int, chunker: SmartChunker, blocks: BlocksOf | None = None
+) -> str:
     """First block of the next unit: tells a page ending mid-sentence how it goes on."""
     if index + 1 >= len(doc.units):
         return ""
-    head = doc.blocks(index + 1, chunker)[:1]
+    head = (blocks or (lambda i: doc.blocks(i, chunker)))(index + 1)[:1]
     return head[0].text if head else ""
 
 
@@ -312,8 +320,8 @@ async def translate_document(
                     first,
                     total,
                     group_previous if any(t is not None for t in group_previous) else None,
-                    lead_context=lead_context_for(doc, first, chunker),
-                    trail_context=trail_context_for(doc, last, chunker),
+                    lead_context=lead_context_for(doc, first, chunker, unit_blocks),
+                    trail_context=trail_context_for(doc, last, chunker, unit_blocks),
                 ):
                     if event.event_type == "chapter_done":
                         translated = event.data["translated_blocks"]

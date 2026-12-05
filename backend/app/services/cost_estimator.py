@@ -89,11 +89,15 @@ def profile_document(doc: Document, chunker: SmartChunker) -> TokenProfile:
         source += sum(c.total_tokens for c in group_chunks)
         context += sum(chunker.count_tokens(c.context_text) for c in group_chunks if c.context_text)
         if group_chunks and first > 0:  # first chunk gets the previous unit's tail as context
-            context += chunker.count_tokens(lead_context_for(doc, first, chunker))
+            context += chunker.count_tokens(
+                lead_context_for(doc, first, chunker, blocks.__getitem__)
+            )
         # every chunk also sees the text that follows it (next chunk's first block)
         context += sum(c.blocks[0].token_count for c in group_chunks[1:])
         if group_chunks:
-            context += chunker.count_tokens(trail_context_for(doc, last, chunker))
+            context += chunker.count_tokens(
+                trail_context_for(doc, last, chunker, blocks.__getitem__)
+            )
     analysis = chunker.count_tokens(analysis_text(doc))
     return TokenProfile(len(doc.units), chunks, source, context, analysis)
 
