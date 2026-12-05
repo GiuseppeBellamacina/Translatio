@@ -40,7 +40,7 @@ export function liveChunks(eventsNewestFirst: JobEvent[], max = 30): LiveChunk[]
     } else if (existing) {
       if (e.event === "chunk_reviewed") existing.status = "approved";
       if (e.event === "chunk_rejected") existing.status = "retranslating";
-      if (e.event === "chunk_accepted") {
+      if (e.event === "chunk_accepted" || e.event === "chunk_corrected") {
         existing.status = "accepted";
         if (translated !== null) existing.translation = translated;
       }
@@ -134,6 +134,16 @@ export function logEntries(eventsNewestFirst: JobEvent[], unitAbbr: string): Log
       case "chunk_accepted":
         out.push({ ...base, kind: "review", unit: at, text: "Accepted after the retry" });
         break;
+      case "chunk_corrected": {
+        const issues = (e.data?.issues as string[] | undefined) ?? [];
+        out.push({
+          ...base,
+          kind: "review",
+          unit: at,
+          text: `Corrected by the reviewer${issues[0] ? ` — ${issues[0]}` : ""}`,
+        });
+        break;
+      }
       case "glossary_update": {
         const terms = ((e.data?.new_terms as { source_term: string }[]) ?? []).map((t) => t.source_term);
         out.push({ ...base, kind: "glossary", unit: at, text: `New terms: ${terms.join(", ")}` });

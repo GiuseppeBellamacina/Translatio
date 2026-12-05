@@ -13,8 +13,9 @@ compendium entries the chunk mentions (also in the text before it: a "she" may r
 to someone named earlier); ``learn`` folds what the accepted translation reported
 into them; ``finalize`` enforces the glossary and emits the resume checkpoint.
 
-The review step is optional (``enable_review``); a rejected chunk is retranslated
-with the reviewer's issues in the prompt. A chunk whose translation fails is not
+The review step is optional (``enable_review``); a rejected chunk takes the reviewer's
+correction when it keeps the chunk's paragraphs and placeholders, and is otherwise
+retranslated with the reviewer's issues in the prompt. A chunk whose translation fails is not
 stored as translated: its blocks stay ``None`` (original kept), nothing is learned
 from it, and its index is reported in ``failed_chunks`` so a later run can retry it.
 
@@ -27,6 +28,7 @@ events for the WebSocket layer.
 """
 
 import asyncio
+import re
 from dataclasses import dataclass, field
 from typing import Any, AsyncGenerator
 
@@ -131,6 +133,18 @@ def _placed_doubts(state: ChapterState) -> list[dict]:
                 )
                 break
     return placed[:MAX_DOUBTS]
+
+
+_PLACEHOLDER = re.compile(r"</?\d+/?>")
+
+
+def usable_correction(sources: list[str], corrected: list[str]) -> bool:
+    """A reviewer's correction that can replace the translation: one paragraph per block,
+    of a plausible length, each keeping its block's inline placeholders."""
+    return aligned(sources, corrected) and all(
+        sorted(_PLACEHOLDER.findall(s)) == sorted(_PLACEHOLDER.findall(c))
+        for s, c in zip(sources, corrected)
+    )
 
 
 def _following(state: ChapterState) -> str:
@@ -267,11 +281,24 @@ def build_chapter_graph(
             )
             return {"should_retry": False}
 
-        # Not approved: keep the corrected text as the current best, but only if it
-        # still has one paragraph per block (otherwise it would break alignment).
+        # Not approved: the reviewer's own correction is used as it is when it keeps one
+        # paragraph per block and every block's inline placeholders (it fixes exactly what
+        # it found: a retranslation and a second review would cost two more calls)
+        sources = [b.text for b in chunk.blocks]
         corrected_blocks = split_paragraphs(review.corrected_text or "")
-        if not aligned([b.text for b in chunk.blocks], corrected_blocks):
-            corrected_blocks = state.current_blocks
+        issues = review.major_issues + review.glossary_violations
+        if usable_correction(sources, corrected_blocks):
+            writer(
+                {
+                    "event_type": "chunk_corrected",
+                    "chunk_index": state.chunk_index,
+                    "total_chunks": total,
+                    "message": f"Chunk {state.chunk_index + 1}/{total} corrected by the reviewer",
+                    "data": {"issues": issues, "translated_text": "\n\n".join(corrected_blocks)},
+                }
+            )
+            return {"current_blocks": corrected_blocks, "should_retry": False}
+        corrected_blocks = state.current_blocks  # otherwise retranslated with the issues
         corrected = "\n\n".join(corrected_blocks)
         should_retry = state.retries < state.max_retries
         if should_retry:
@@ -282,7 +309,7 @@ def build_chapter_graph(
                     "total_chunks": total,
                     "message": f"Chunk {state.chunk_index + 1}/{total} rejected by reviewer, "
                     "retranslating...",
-                    "data": {"issues": review.major_issues + review.glossary_violations},
+                    "data": {"issues": issues},
                 }
             )
         else:

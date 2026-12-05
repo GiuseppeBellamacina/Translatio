@@ -153,3 +153,35 @@ async def test_misaligned_chunk_output_falls_back_to_blocks(llm):
     out, *_ = await translate_blocks(llm, [header, paragraph], attempts=1, **kwargs)
     assert len(llm.calls_for(TranslationResult)) == 3  # the chunk, then each block
     assert len(out[0]) < 40  # the header keeps a header-sized translation
+
+
+async def test_a_usable_reviewer_correction_replaces_the_translation(llm, sample_epub):
+    def review(prompt, n):
+        original = prompt.split("ORIGINAL TEXT")[1].split(":\n", 1)[1].split("\n\nTRANSLATION")[0]
+        fixed = "\n\n".join(f"CORRETTO {p}" for p in original.split("\n\n"))
+        issue = ReviewIssue(severity="major", description="a sentence left out")
+        return ReviewResult(issues=[issue], corrected_text=fixed)
+
+    llm.handlers[ReviewResult] = review
+    events = await translate(sample_epub, TranslationPipeline(llm=llm))
+    # no retranslation, no second review: the correction is taken as it is
+    assert len(llm.calls_for(TranslationResult)) == len(llm.calls_for(ReviewResult))
+    corrected = [e for e in events if e.event_type == "chunk_corrected"]
+    assert corrected and corrected[0].data["issues"] == ["a sentence left out"]
+    saved = [t for e in events if e.event_type == "chapter_saved" for t in e.data["translations"]]
+    assert saved and all(t.startswith("CORRETTO ") for t in saved)
+
+
+async def test_an_unusable_correction_falls_back_to_a_retranslation(llm, sample_epub):
+    issue = ReviewIssue(severity="major", description="meaning changed")
+    llm.handlers[ReviewResult] = lambda prompt, n: (
+        ReviewResult(issues=[issue], corrected_text="one paragraph only")
+        if n == 1
+        else ReviewResult()
+    )
+    events = await translate(sample_epub, TranslationPipeline(llm=llm))
+    assert [e.event_type for e in events if e.event_type.startswith("chunk_re")] == [
+        "chunk_rejected",
+        "chunk_reviewed",
+    ] + ["chunk_reviewed"] * (len(llm.calls_for(ReviewResult)) - 2)
+    assert len(llm.calls_for(TranslationResult)) == len(llm.calls_for(ReviewResult))
