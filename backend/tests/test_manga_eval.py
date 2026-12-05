@@ -11,7 +11,7 @@ import pytest
 from app.core.config import settings
 from app.core.fake_llm import FakeChatModel
 from app.models.schemas import Transcription
-from app.services.manga.detect import detect
+from app.services.manga.detect import detect, slices
 from app.services.manga.metrics import edit_distance, iou, match, rates, score_page
 from app.services.manga.ocr import clean, is_sfx, looks_like_sfx, read
 from app.services.manga.vision import SHEET_HEIGHT
@@ -97,15 +97,45 @@ async def test_eval_scores_and_bootstraps(tmp_path):
 async def test_detect_client(monkeypatch):
     regions = [{"box": [1, 2, 3, 4], "label": "text_free", "score": 0.9}]
 
+    png = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 8, 8), False).tobytes("png")
+
     def reply(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/detect" and request.content == b"png"
+        assert request.url.path == "/detect" and request.content == png
         return httpx.Response(200, json={"width": 8, "height": 8, "regions": regions})
 
     monkeypatch.setattr(settings, "manga_ml_url", "")
     with pytest.raises(RuntimeError, match="TRANSLATIO_MANGA_ML_URL"):
-        await detect(b"png")
+        await detect(png)
     monkeypatch.setattr(settings, "manga_ml_url", "http://ml:8100")
-    assert await detect(b"png", transport=httpx.MockTransport(reply)) == regions
+    assert await detect(png, transport=httpx.MockTransport(reply)) == regions
+
+
+async def test_a_webtoon_strip_is_detected_in_slices(monkeypatch):
+    """800×4000 px: slices of 1200 px every 800; each bubble found once, whole."""
+    assert slices(800, 1200) == [(0, 1200)]
+    assert slices(800, 4000) == [(0, 1200), (800, 2000), (1600, 2800), (2400, 3600), (2800, 4000)]
+    strip = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 800, 4000), False)
+    # page boxes: one inside a single slice, one in an overlap (seen whole twice), one taller
+    # than the overlap (cut by one slice, whole in the next)
+    truth = [[100, 100, 300, 300], [100, 850, 300, 1100], [400, 1700, 700, 2300]]
+    sizes = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        part = pymupdf.Pixmap(request.content)
+        sizes.append((part.width, part.height))
+        top = [0, 800, 1600, 2400, 2800][len(sizes) - 1]
+        regions = []
+        for x0, y0, x1, y1 in truth:
+            y0, y1 = max(y0 - top, 0), min(y1 - top, part.height)
+            if y0 < y1:
+                regions.append({"box": [x0, y0, x1, y1], "label": "bubble", "score": 0.9})
+        return httpx.Response(200, json={"regions": regions})
+
+    monkeypatch.setattr(settings, "manga_ml_url", "http://ml:8100")
+    found = await detect(strip.tobytes("png"), transport=httpx.MockTransport(reply))
+    assert sizes == [(800, 1200)] * 5
+    assert sorted(r["box"] for r in found) == truth
+    assert all(set(r) == {"box", "label", "score"} for r in found)
 
 
 def test_order_score():
@@ -202,3 +232,15 @@ def test_lettered_sound_effects_are_recognised_without_the_vision_ocr():
     assert not looks_like_sfx("BAM!", "dialogue")  # what a character says stays
     for text in ("Intanto, alla stazione...", "MEANWHILE...", "NO!", "THE END", "2020", "1000"):
         assert not looks_like_sfx(text, "caption"), text
+
+
+def test_a_box_cut_by_both_slices_is_joined():
+    from app.services.manga.detect import merge
+
+    upper = {"box": [100, 500, 300, 1200], "label": "bubble", "score": 0.8, "_cut_bottom": True}
+    lower = {"box": [110, 800, 290, 1500], "label": "bubble", "score": 0.9, "_cut_top": True}
+    other = {"box": [500, 800, 700, 900], "label": "bubble", "score": 0.9}
+    assert merge([[upper], [lower, other]]) == [
+        {"box": [100, 500, 300, 1500], "label": "bubble", "score": 0.9},
+        other,
+    ]
