@@ -167,9 +167,38 @@ export const api = {
   stopQueue: () => request("/queue/stop", { method: "POST" }),
   removeFromQueue: (itemId: number) => request(`/queue/${itemId}`, { method: "DELETE" }),
   clearFinished: () => request("/queue", { method: "DELETE" }),
+
+  // MCP harness: an external agent answering the model calls of `harness` providers
+  getHarness: (bookId?: number) =>
+    request<HarnessStatus>(`/harness${bookId !== undefined ? `?book_id=${bookId}` : ""}`),
 };
 
 // Types
+
+/** A model call waiting for the MCP harness, or taken by it ("working"). */
+export interface HarnessRequest {
+  id: string;
+  kind: "analysis" | "translate" | "review" | "doubt" | "ocr" | "text" | string;
+  book_id: number | null;
+  model: string;
+  status: "waiting" | "working";
+  age_seconds: number;
+  taken: number;
+  last_error: string | null;
+}
+
+export interface HarnessStatus {
+  /** a client polled within the last minute, or is waiting for requests right now */
+  connected: boolean;
+  listening: boolean;
+  last_seen_seconds: number | null;
+  waiting: number;
+  working: number;
+  answered: number;
+  rejected: number;
+  requests: HarnessRequest[];
+}
+
 export interface Provider {
   id: number;
   name: string;

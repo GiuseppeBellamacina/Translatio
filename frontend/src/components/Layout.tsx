@@ -1,6 +1,8 @@
 import { Outlet, NavLink } from "react-router-dom";
 import { BookOpen, Server, Upload } from "lucide-react";
 import { cn } from "../lib/utils";
+import { useHarness } from "../hooks/useHarness";
+import { HarnessConnection } from "./HarnessPanel";
 import { ThemeToggle } from "./ThemeToggle";
 
 const navItems = [
@@ -10,6 +12,8 @@ const navItems = [
 ];
 
 export function Layout() {
+  const harness = useHarness(true, undefined, 5000);
+  const showHarness = !!harness && (harness.connected || harness.waiting > 0 || harness.working > 0);
   return (
     <div className="flex min-h-screen flex-col bg-paper md:h-screen md:flex-row md:overflow-hidden">
       <aside className="flex shrink-0 flex-col border-b border-line bg-surface md:w-58 md:border-b-0 md:border-r">
@@ -36,6 +40,21 @@ export function Layout() {
             </NavLink>
           ))}
         </nav>
+
+        {showHarness && (
+          <NavLink
+            to="/providers"
+            className="hidden flex-col gap-0.5 border-t border-line px-6 py-3 no-underline md:flex"
+            title="MCP harness"
+          >
+            <HarnessConnection status={harness} />
+            {(harness.waiting > 0 || harness.working > 0) && (
+              <span className="text-xs text-faint">
+                {harness.working} answering · {harness.waiting} waiting
+              </span>
+            )}
+          </NavLink>
+        )}
 
         <div className="hidden items-center justify-between border-t border-line px-6 py-4 md:flex">
           <span className="text-xs text-faint">Theme</span>

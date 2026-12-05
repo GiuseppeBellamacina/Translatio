@@ -21,6 +21,7 @@ import { CostValue } from "../components/CostEstimate";
 import { CompendiumEditor } from "../components/CompendiumEditor";
 import { DoubtsPanel } from "../components/DoubtsPanel";
 import { GlossaryEditor } from "../components/GlossaryEditor";
+import { HarnessPanel } from "../components/HarnessPanel";
 import { LiveView } from "../components/LiveView";
 import { ProgressPanel } from "../components/ProgressPanel";
 import { QueueProgress } from "../components/QueueProgress";
@@ -139,6 +140,8 @@ export function TranslatePage() {
     );
   }
 
+  // the run's model calls are answered by the MCP harness, not an API
+  const harnessRun = providers.find((p) => p.id === providerId)?.provider_type === "harness";
   const isPdf = book.filename.toLowerCase().endsWith(".pdf");
   const isManga = !!book.manga;
   const unitName = isPdf || isManga ? "pages" : "chapters";
@@ -251,7 +254,12 @@ export function TranslatePage() {
             ))}
           </div>
 
-          {providerId !== null && model && (
+          {harnessRun ? (
+            <div className="flex items-center justify-between gap-3 border-t border-line pt-3.5">
+              <span className="text-muted">Cost</span>
+              <span className="text-right text-[13px] text-muted">billed by your harness, not here</span>
+            </div>
+          ) : providerId !== null && model && (
             <div className="flex items-center justify-between border-t border-line pt-3.5">
               <span className="text-muted">Estimated total</span>
               <span className="font-serif text-xl">
@@ -263,6 +271,7 @@ export function TranslatePage() {
 
         <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5">
           <ProgressPanel progress={progress} unitName={unitName} unitAbbr={unitAbbr} spent={spent} />
+          {harnessRun && <HarnessPanel bookId={id} running={running} />}
           {progress?.queue && <QueueProgress items={progress.queue.items} bookId={id} />}
           <LiveView chunks={chunks} unitName={isPdf || isManga ? "Page" : "Chapter"} targetLanguage={targetLang} />
           {bookmarks.length > 0 && (

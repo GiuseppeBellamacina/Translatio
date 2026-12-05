@@ -34,6 +34,8 @@ interface Kind {
   url?: "optional" | "required";
   urlPlaceholder?: string;
   keyUrl?: string;
+  /** shown under the type picker */
+  note?: string;
 }
 
 const KINDS: Kind[] = [
@@ -42,6 +44,8 @@ const KINDS: Kind[] = [
   { id: "openrouter", label: "OpenRouter", type: "openrouter", key: "required", keyUrl: "https://openrouter.ai/keys" },
   { id: "ollama", label: "Ollama", type: "ollama", key: "none", url: "optional", urlPlaceholder: "http://host.docker.internal:11434" },
   { id: "custom", label: "Custom", type: "custom", key: "optional", url: "required", urlPlaceholder: "http://my-server:8000/v1" },
+  { id: "harness", label: "MCP harness", type: "harness", key: "none",
+    note: "No API key: the agent connected through MCP (e.g. Claude Code with mcp-server/) answers every model call. Concurrency in the advanced settings sets how many requests it can take at once." },
 ]; // fmt: off
 
 function kindOf(p: Provider): Kind {
@@ -168,7 +172,7 @@ export function ProviderWizard({
           </div>
 
           <div className="flex flex-col gap-5 px-6 py-5">
-            <div role="radiogroup" aria-label="Provider type" className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+            <div role="radiogroup" aria-label="Provider type" className="grid grid-cols-3 gap-2 sm:grid-cols-6">
               {KINDS.map((k) => (
                 <button
                   key={k.id}
@@ -198,6 +202,8 @@ export function ProviderWizard({
                 </button>
               ))}
             </div>
+
+            {kind.note && <p className="m-0 text-[13px] text-muted">{kind.note}</p>}
 
             {(kind.url || kind.key !== "none") && (
               <div className={cn("grid gap-3", kind.url && kind.key !== "none" && "sm:grid-cols-2")}>

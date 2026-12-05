@@ -4,6 +4,8 @@ import { api, type Provider } from "../lib/api";
 import { cn } from "../lib/utils";
 import { ProviderLogo } from "../components/ProviderLogo";
 import { ProviderWizard } from "../components/ProviderWizard";
+import { HarnessConnection, HarnessSetup } from "../components/HarnessPanel";
+import { useHarness } from "../hooks/useHarness";
 import { RetrievalSettings } from "../components/RetrievalSettings";
 import { Button, Card, Page } from "../components/ui";
 
@@ -11,7 +13,7 @@ type Status = { state: "checking" } | { state: "ok"; models: number; free: numbe
 
 function kindLabel(p: Provider) {
   return (
-    { openai: "OpenAI", anthropic: "Anthropic", openrouter: "OpenRouter", ollama: "Ollama", custom: "Custom endpoint", fake: "Offline test" }[
+    { openai: "OpenAI", anthropic: "Anthropic", openrouter: "OpenRouter", ollama: "Ollama", custom: "Custom endpoint", fake: "Offline test", harness: "MCP harness" }[
       p.provider_type
     ] ?? p.provider_type
   );
@@ -39,6 +41,7 @@ export function ProvidersPage() {
   const [status, setStatus] = useState<Record<number, Status>>({});
   const [editing, setEditing] = useState<Provider | null>(null);
   const [adding, setAdding] = useState(false);
+  const harness = useHarness(!!providers?.some((p) => p.provider_type === "harness"), undefined, 4000);
 
   const load = useCallback(() => {
     api.getProviders().then((list) => {
@@ -114,7 +117,7 @@ export function ProvidersPage() {
                         {s?.state === "ok" && ` · ${s.models} models${s.free ? `, ${s.free} free` : ""}`}
                       </div>
                     </div>
-                    <StatusBadge status={s} />
+                    {p.provider_type === "harness" ? <HarnessConnection status={harness} short /> : <StatusBadge status={s} />}
                   </div>
 
                   {s?.state === "error" ? (
@@ -145,6 +148,8 @@ export function ProvidersPage() {
           })}
         </ul>
       )}
+
+      <HarnessSetup />
 
       <RetrievalSettings />
 
