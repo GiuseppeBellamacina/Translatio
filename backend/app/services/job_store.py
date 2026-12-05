@@ -121,6 +121,9 @@ class JobStore:
             book = await db.get(Book, self.book_id)
             book.status = BookStatus.translating
             book.ask_before_fixes = params.get("ask_before_fixes", True)
+            # the languages of the run become the book's (library, previews, next runs)
+            book.source_language = params.get("source_language") or book.source_language
+            book.target_language = params.get("target_language") or book.target_language
             job = TranslationJob(
                 book_id=self.book_id,
                 provider=provider,

@@ -260,3 +260,10 @@ def test_deleting_a_term_removes_it_from_the_series_unless_edited_there(client, 
     client.delete(f"/api/glossary/{first['id']}/entry/{term['id']}")
     assert client.get(f"/api/glossary/{second['id']}").json() == []
     assert len(client.get(f"/api/glossary/{other['id']}").json()) == 1
+
+
+def test_a_run_s_languages_become_the_book_s(client, sample_epub):
+    provider, book = _upload(client, sample_epub)
+    assert book["target_language"] == "italian"
+    _run(client, book["id"], provider["id"], target_language="french")
+    assert client.get(f"/api/books/{book['id']}").json()["target_language"] == "french"
