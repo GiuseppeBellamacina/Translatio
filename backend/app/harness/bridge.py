@@ -20,6 +20,9 @@ from typing import Any
 from langchain_core.messages import BaseMessage
 from pydantic import BaseModel, ValidationError
 
+from app.services import usage
+from app.services.usage import KINDS
+
 # The book whose run makes the call: set by the job runner, inherited by its tasks
 current_book: ContextVar[int | None] = ContextVar("harness_book", default=None)
 
@@ -27,14 +30,6 @@ LEASE = 600.0  # seconds a taken request stays with the harness before it is off
 CONNECTED = 60.0  # a harness seen within this many seconds counts as connected
 MAX_WAIT = 30.0  # longest long poll
 
-# what each structured call is, for the harness and the site
-KINDS = {
-    "AnalysisResult": "analysis",
-    "TranslationResult": "translate",
-    "ReviewResult": "review",
-    "DoubtResolution": "doubt",
-    "Transcription": "ocr",
-}
 _ROLES = {"human": "user", "ai": "assistant", "system": "system"}
 _DATA_URL = re.compile(r"data:(?P<mime>[\w/+.-]+);base64,(?P<data>.+)", re.DOTALL)
 
@@ -92,6 +87,8 @@ class HarnessRequest:
     leased_until: float = 0.0
     taken: int = 0  # times handed to the harness
     error: str | None = None  # the last refused answer
+    first_taken: float | None = None  # when the harness first took it
+    refused: int = 0  # answers refused (schema errors)
 
     @property
     def working(self) -> bool:
@@ -166,9 +163,32 @@ class HarnessBridge:
                 "(e.g. Claude Code with the translatio MCP server) and let it take the requests",
             )
         try:
-            return await request.future
+            result = await request.future
+        except HarnessRejected:
+            self._tally(request, declined=True)
+            raise
         finally:
             self.requests.pop(request.id, None)
+        self._tally(request)
+        return result
+
+    @staticmethod
+    def _tally(request: HarnessRequest, declined: bool = False) -> None:
+        """The request in the run's statistics: waiting and working time, corrections."""
+        run = usage.current.get()
+        if run is None:
+            return
+        now, taken = time.time(), request.first_taken or time.time()
+        run.harness.add(
+            usage.HarnessTally(
+                requests=0 if declined else 1,
+                wait_seconds=taken - request.created,
+                work_seconds=0.0 if declined else now - taken,
+                refused=request.refused,
+                retaken=max(request.taken - 1, 0),
+                declined=1 if declined else 0,
+            )
+        )
 
     def drop_book(self, book_id: int) -> None:
         """A book's run is over: nobody waits for its requests any more."""
@@ -211,6 +231,7 @@ class HarnessBridge:
         for request in taken:
             request.leased_until = time.time() + LEASE
             request.taken += 1
+            request.first_taken = request.first_taken or time.time()
             if request.book_id in self._warned:
                 self._warned.discard(request.book_id)
                 self._log(request.book_id, "connected", request, "The MCP harness is connected")
@@ -233,6 +254,7 @@ class HarnessBridge:
                     result = json.loads(result)
                 except json.JSONDecodeError as e:
                     request.error = f"Not valid JSON: {e}"
+                    request.refused += 1
                     raise HarnessAnswerError(request.error)
             try:
                 value = request.schema.model_validate(result)
@@ -242,6 +264,7 @@ class HarnessBridge:
                     f"{'.'.join(map(str, err['loc'])) or '(root)'}: {err['msg']}" for err in errors
                 )
                 request.leased_until = time.time() + LEASE  # still with the same harness
+                request.refused += 1
                 self._log(
                     request.book_id, "refused", request, f"Harness answer refused: {request.error}"
                 )

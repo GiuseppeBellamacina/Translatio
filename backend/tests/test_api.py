@@ -89,6 +89,8 @@ def test_progress_without_a_job(client, sample_epub):
         "eta_seconds": None,
         "recent_events": [],
         "config": None,
+        "stats": None,
+        "book_stats": None,
         "queue_status": None,
         "queue": None,
     }

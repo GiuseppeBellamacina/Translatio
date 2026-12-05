@@ -168,8 +168,16 @@ def test_a_book_is_translated_by_the_harness(client, sample_epub):
     assert {"analysis", "translate", "review"} <= set(kinds)
     status = client.get("/api/harness", params={"book_id": book["id"]}).json()
     assert status["answered"] == len(kinds) and status["requests"] == []
-    log = client.get(f"/api/books/{book['id']}/progress").json()["recent_events"]
+    progress = client.get(f"/api/books/{book['id']}/progress").json()
+    log = progress["recent_events"]
     assert any(e["event"] == "harness" and e["data"]["action"] == "refused" for e in log)
+    # its statistics: every call estimated (a harness reports no tokens), the harness's own
+    stats = progress["stats"]
+    assert stats["totals"]["calls"] == stats["totals"]["estimated"] == len(kinds)
+    assert {r["provider"] for r in stats["rows"]} == {"harness"}
+    assert stats["harness"]["requests"] == len(kinds) and stats["harness"]["refused"] == 1
+    page = client.get("/api/stats").json()
+    assert page["harness"]["totals"]["calls"] == len(kinds) and page["api"] is None
 
     download = client.get(f"/api/books/{book['id']}/download")
     assert download.status_code == 200

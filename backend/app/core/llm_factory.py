@@ -18,9 +18,10 @@ from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.rate_limiters import InMemoryRateLimiter
-from langchain_core.runnables import Runnable
+from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 
 from app.core.config import settings
+from app.services import usage
 
 # OpenAI reasoning models (gpt-5 and later, the o-series) only accept the default temperature;
 # by family, not a list of names, so new models (gpt-6-luna, o5) are covered.
@@ -186,9 +187,21 @@ def structured(llm: BaseChatModel, schema: type) -> Runnable:
     support and need ``function_calling`` or ``json_mode``.
     """
     method = (llm.metadata or {}).get("structured_output_method")
-    if method:
-        return llm.with_structured_output(schema, method=method)
-    return llm.with_structured_output(schema)
+    inner = (
+        llm.with_structured_output(schema, method=method)
+        if method
+        else llm.with_structured_output(schema)
+    )
+    # every call is measured into the run's statistics (tokens, time, failures)
+    model, kind = usage.model_name(llm), usage.KINDS.get(schema.__name__, schema.__name__)
+
+    async def measured(value: Any, config: RunnableConfig) -> Any:
+        return await usage.measure(inner, value, config, model, kind)
+
+    def unsupported(value: Any) -> Any:  # every agent is async
+        return inner.invoke(value)
+
+    return RunnableLambda(unsupported, afunc=measured, name=f"structured_{kind}")
 
 
 def structured_chain(

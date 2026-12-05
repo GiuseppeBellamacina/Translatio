@@ -145,6 +145,7 @@ class TranslationJob(Base):
     started_at = Column(DateTime, default=datetime.utcnow)
     completed_at = Column(DateTime, nullable=True)
     error_message = Column(Text, nullable=True)
+    stats = Column(JSON, nullable=True)  # execution statistics (services/usage.RunUsage.to_dict)
 
     book = relationship("Book", back_populates="translation_jobs")
 

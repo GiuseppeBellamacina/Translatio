@@ -107,6 +107,35 @@ def _progress_line(progress: dict, name: str) -> str:
 # --- rendering a request for the model ---
 
 
+def _tokens(n: float) -> str:
+    return (
+        f"{n / 1_000_000:.2f}M" if n >= 1_000_000 else f"{n / 1000:.1f}k" if n >= 1000 else str(n)
+    )
+
+
+def usage_line(stats: dict | None) -> str:
+    """One line of execution statistics (services/usage on the backend)."""
+    if not stats or not stats.get("totals", {}).get("calls"):
+        return "Usage: no model calls yet"
+    t = stats["totals"]
+    line = (
+        f"Usage: {t['calls']} model calls ({t['failed']} failed), {_tokens(t['input_tokens'])} "
+        f"tokens in, {_tokens(t['output_tokens'])} out"
+    )
+    if t["estimated"]:
+        line += " (estimated)" if t["estimated"] == t["calls"] else f" ({t['estimated']} estimated)"
+    if t.get("cost") is not None:
+        line += f", ${t['cost']:.4f}" + ("" if t.get("cost_complete") else " (some prices unknown)")
+    if harness := stats.get("harness"):
+        served = max(harness["requests"], 1)
+        line += (
+            f"; harness: {harness['requests']} answered, {harness['refused']} answers refused, "
+            f"{harness['declined']} declined, waited {harness['wait_seconds'] / served:.1f} s and "
+            f"worked {harness['work_seconds'] / served:.1f} s per request"
+        )
+    return line
+
+
 def _once(label: str, text: str, request_id: str, compact: bool) -> str:
     """The text, or a pointer to the request that showed it already in this session."""
     key = hashlib.sha1(text.encode()).hexdigest()
@@ -380,6 +409,7 @@ async def get_progress(book_id: int, events: int = 15) -> str:
             f"{config.get('target_language') or 'the book target'}"
             f", model {config.get('model')}, review {'on' if config.get('enable_review') else 'off'}"
         )
+    lines.append(usage_line(progress.get("stats")))
     for event in progress.get("recent_events", [])[: max(0, events)]:
         if not event.get("message"):
             continue
@@ -387,6 +417,27 @@ async def get_progress(book_id: int, events: int = 15) -> str:
         unit = f" [{event['chapter_index'] + 1}]" if event.get("chapter_index") is not None else ""
         lines.append(f"{at} {event['event']}{unit}: {event['message']}")
     lines.append(f"Site: {WEB_URL}/translate/{book_id}")
+    return "\n".join(lines)
+
+
+@server.tool(structured_output=False)
+async def usage_stats(days: int = 30) -> str:
+    """Execution statistics of the runs of the last ``days`` days (0: all): model calls,
+    tokens, cost, and how this harness served its requests."""
+    stats = await _call(api.stats(days))
+    period = f"the last {days} days" if days > 0 else "all time"
+    lines = [f"{stats['runs']} runs in {period}.", "All: " + usage_line(stats["all"])]
+    for via in ("api", "harness"):
+        if stats.get(via):
+            lines.append(
+                f"{'API providers' if via == 'api' else 'MCP harness'}: " + usage_line(stats[via])
+            )
+    for book in stats["books"][:10]:
+        lines.append(
+            f"- book {book['book_id']} \"{book['filename']}\": {book['runs']} runs, "
+            f"{book['calls']} calls, {_tokens(book['input_tokens'] + book['output_tokens'])} tokens"
+        )
+    lines.append(f"Site: {WEB_URL}/usage")
     return "\n".join(lines)
 
 

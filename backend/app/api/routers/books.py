@@ -49,6 +49,7 @@ from app.services.html_processor import extract_visible_text
 from app.services.manga.document import IMAGES, MangaDocument, cache_dir
 from app.services.model_catalog import list_models, price_for
 from app.services.pricing import ModelPrice, PriceTable, get_prices
+from app.services.usage import combine
 
 router = APIRouter()
 
@@ -312,6 +313,13 @@ async def get_progress(book_id: int, db: AsyncSession = Depends(get_db)):
         "recent_events": jobs.events.log(book_id),
         # settings of the last run (older jobs did not keep them), to show and resume with
         "config": job.params if job and "provider_id" in (job.params or {}) else None,
+        # execution statistics: the run in progress (live) or the last one, and every run's
+        "stats": (
+            jobs.runner.usage[book_id].to_dict(jobs.runner.prices)
+            if book_id in jobs.runner.usage
+            else (job.stats if job else None)
+        ),
+        "book_stats": await _book_stats(db, book_id),
         "queue_status": await db.scalar(
             select(QueueItem.status).where(
                 QueueItem.book_id == book_id, QueueItem.status.in_(("pending", "paused"))
@@ -333,6 +341,21 @@ async def _book_queue(db: AsyncSession, book_id: int) -> dict | None:
         return None
     items = await queue_items(db, QueueItem.batch_id == batch_id)
     return {"batch_id": batch_id, "items": items} if len(items) > 1 else None
+
+
+async def _book_stats(db: AsyncSession, book_id: int) -> dict | None:
+    """Every run of the book added up; the one in progress counted live."""
+    rows = await db.execute(
+        select(TranslationJob.status, TranslationJob.stats).where(TranslationJob.book_id == book_id)
+    )
+    stored = [(status, stats) for status, stats in rows.all() if stats]
+    live = jobs.runner.usage.get(book_id)
+    if live is not None:  # its stored copy is older: replaced by the live one
+        stored = [(status, stats) for status, stats in stored if status != "running"]
+        stored.append(("running", live.to_dict(jobs.runner.prices)))
+    if not stored:
+        return None
+    return {**combine(stats for _, stats in stored), "runs": len(stored)}
 
 
 @router.get("/books/{book_id}/estimate")

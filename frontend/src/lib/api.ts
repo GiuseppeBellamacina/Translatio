@@ -1,4 +1,5 @@
 import type { FixResult } from "./fixes";
+import type { RunStats, UsagePage } from "./usage";
 const API_BASE = "/api";
 
 const STATUS_MESSAGES: Record<number, string> = {
@@ -105,6 +106,7 @@ export const api = {
       `/providers/${providerId}/models${refresh ? "?refresh=true" : ""}`,
     ),
   getProgress: (bookId: number) => request<BookProgress>(`/books/${bookId}/progress`),
+  getUsage: (days: number) => request<UsagePage>(`/stats?days=${days}`),
   getBookmarks: (bookId: number) => request<Bookmark[]>(`/books/${bookId}/bookmarks`),
   /** Pause a running job that this page is not connected to (e.g. after navigating away). */
   stopTranslation: (bookId: number) =>
@@ -367,6 +369,10 @@ export interface BookProgress {
   queue_status: "pending" | "paused" | null;
   /** the queue the book belongs to, when it has other books too */
   queue: { batch_id: number; items: QueueItem[] } | null;
+  /** execution statistics of the run in progress (live) or of the last one */
+  stats: RunStats | null;
+  /** every run of the book added up */
+  book_stats: RunStats | null;
 }
 
 /** A run's feature switches (RunConfig), all on by default. */

@@ -15,6 +15,8 @@ import { liveChunks } from "../lib/jobEvents";
 import { settingsFrom, type RunSettings } from "../lib/runSettings";
 import { buttonClass } from "../lib/styles";
 import { useRunCost } from "../hooks/useRunCost";
+import { RunStatsCard } from "../components/RunStatsCard";
+import { formatCost } from "../lib/usage";
 import { useTranslationWs } from "../hooks/useTranslationWs";
 import { ActivityLog } from "../components/ActivityLog";
 import { CostValue } from "../components/CostEstimate";
@@ -157,10 +159,14 @@ export function TranslatePage() {
   const isCompleted = book.status === "completed";
   const openDoubts = bookmarks.filter((b) => b.status === "open").length;
   const canResume = !isCompleted && done > 0;
+  // spent: what the runs cost as counted (the provider's tokens), else the estimate's share
+  const counted = progress?.book_stats?.totals;
   const spent =
-    typeof totalCost === "number" && book.total_chapters
-      ? `$${((totalCost * done) / book.total_chapters).toFixed(2)}`
-      : null;
+    counted && counted.calls && counted.cost !== null && !counted.estimated
+      ? { value: formatCost(counted.cost, counted.cost_complete), estimated: false }
+      : typeof totalCost === "number" && book.total_chapters
+        ? { value: `$${((totalCost * done) / book.total_chapters).toFixed(2)}`, estimated: true }
+        : null;
 
   const start = (restart = false) => {
     if (providerId === null) return;
@@ -286,6 +292,7 @@ export function TranslatePage() {
             <DoubtsPanel bookmarks={bookmarks} unitName={isPdf || isManga ? "Page" : "Chapter"} />
           )}
           <ActivityLog events={events} unitAbbr={unitAbbr} />
+          <RunStatsCard stats={progress?.stats ?? null} bookStats={progress?.book_stats ?? null} running={running} />
         </div>
       </div>
 

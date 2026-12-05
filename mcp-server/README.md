@@ -79,7 +79,8 @@ is connected, and the activity log notes when the run waits for one.
 | `next_request(wait_seconds, max_requests, book_id, compact)` | take the next model call(s); long-polls up to 30 s |
 | `submit_response(request_id, result)` | answer: a JSON object matching the request's schema (text when it has none) |
 | `reject_request`, `release_request`, `show_request` | decline, give back, or print a request again in full |
-| `get_progress(book_id)` | progress and the latest activity, as on the site |
+| `get_progress(book_id)` | progress, the run's usage (calls, tokens, harness waits) and the latest activity, as on the site |
+| `usage_stats(days)` | execution statistics of the runs of the last days: API and harness apart, per book |
 | `pause_translation`, `resume_translations` | pause a book or the queue; run paused books again |
 | `download_translation(book_id, destination)` | save the translated file locally |
 

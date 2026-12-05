@@ -1,5 +1,5 @@
 import { Outlet, NavLink } from "react-router-dom";
-import { BookOpen, Server, Upload } from "lucide-react";
+import { BarChart3, BookOpen, Server, Upload } from "lucide-react";
 import { cn } from "../lib/utils";
 import { useHarness } from "../hooks/useHarness";
 import { HarnessConnection } from "./HarnessPanel";
@@ -9,6 +9,7 @@ const navItems = [
   { to: "/", icon: Upload, label: "Upload" },
   { to: "/library", icon: BookOpen, label: "Library" },
   { to: "/providers", icon: Server, label: "Providers" },
+  { to: "/usage", icon: BarChart3, label: "Usage" },
 ];
 
 export function Layout() {

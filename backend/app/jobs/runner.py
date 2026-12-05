@@ -20,11 +20,13 @@ from app.harness import bridge, current_book
 from app.jobs.events import FINAL, EventBus, client_message
 from app.jobs.models import RunConfig
 from app.knowledge.store import KnowledgeRegistry
+from app.services import usage
 from app.services.chunker import make_chunker
 from app.services.documents import open_document
 from app.services.job_store import JobStore
 from app.services.manga import ocr, vision
 from app.services.manga.document import MangaDocument
+from app.services.pricing import get_prices
 from app.services.translation_service import translate_document
 
 
@@ -36,6 +38,8 @@ class JobRunner:
         self.active: dict[int, TranslationPipeline] = {}  # running books, for stop
         self.started: dict[int, tuple[float, int]] = {}  # (start time, units done) for the ETA
         self._limiters: dict[tuple[int, float], InMemoryRateLimiter] = {}
+        self.usage: dict[int, usage.RunUsage] = {}  # running books' statistics, live
+        self.prices = None  # the price list the live statistics are costed with
 
     def limiter_for(self, provider_id: int, rps: float | None) -> InMemoryRateLimiter | None:
         """One limiter per provider and pace: books translated in parallel share it."""
@@ -117,7 +121,14 @@ class JobRunner:
             doc.right_to_left = config.reading_order == "rtl"
         self.events.reset_log(book_id)
         harness_book = current_book.set(book_id)  # a harness request names its book
-        store = JobStore(book_id)
+        # every model call of the run (its tasks inherit the variable) is counted here
+        run_usage = self.usage[book_id] = usage.RunUsage(provider.provider_type)
+        run_token = usage.current.set(run_usage)
+        try:
+            self.prices = await get_prices()
+        except Exception:  # costs unknown, the counts are still kept
+            self.prices = None
+        store = JobStore(book_id, run_usage, self.prices)
         status, output_path, error = BookStatus.failed, None, None
         final_message: dict | None = None
         held = []  # knowledge stores acquired, released at the end
@@ -225,11 +236,13 @@ class JobRunner:
         finally:
             bridge.drop_book(book_id)
             current_book.reset(harness_book)
+            usage.current.reset(run_token)
             for knowledge_store in held:
                 self.knowledge.release(knowledge_store)
             self.active.pop(book_id, None)
             self.started.pop(book_id, None)
             await store.finish(status, output_path, error)
+            self.usage.pop(book_id, None)
             if final_message:
                 self.events.publish(book_id, final_message)
             self.events.publish(book_id, FINAL)

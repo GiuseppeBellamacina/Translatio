@@ -52,6 +52,8 @@ class Backend:
         if path == "/api/books/1/progress":
             progress = {"status": "translating", "completed_units": 1, "total_units": 4}
             return httpx.Response(200, json={**progress, "in_flight": [1], "failed_units": []})
+        if path == "/api/stats":
+            return httpx.Response(200, json=STATS_PAGE)
         if path == "/api/books/1":
             book = {"id": 1, "filename": "book.epub", "manga": False, "target_language": "italian"}
             return httpx.Response(200, json={**book, "source_language": "english"})
@@ -132,3 +134,31 @@ async def test_the_prompt_explains_the_loop():
     async with Client(module.server) as client:
         prompt = await client.get_prompt("translate_book", {"path": "b.epub"})
     assert "next_request" in prompt.messages[0].content.text
+
+
+STATS = {
+    "totals": {"calls": 12, "failed": 1, "input_tokens": 24000, "output_tokens": 6100,
+               "estimated": 12, "cost": None, "cost_complete": False},
+    "harness": {"requests": 11, "refused": 2, "declined": 1, "wait_seconds": 22.0,
+                "work_seconds": 110.0, "retaken": 0},
+}  # fmt: skip
+STATS_PAGE = {"runs": 1, "all": STATS, "api": None, "harness": STATS,
+              "books": [{"book_id": 1, "filename": "book.epub", "runs": 1, "calls": 12,
+                         "input_tokens": 24000, "output_tokens": 6100}]}  # fmt: skip
+
+
+def test_usage_line():
+    line = module.usage_line(STATS)
+    assert line.startswith(
+        "Usage: 12 model calls (1 failed), 24.0k tokens in, 6.1k out (estimated)"
+    )
+    assert "11 answered, 2 answers refused, 1 declined, waited 2.0 s and worked 10.0 s" in line
+    assert module.usage_line(None) == "Usage: no model calls yet"
+
+
+async def test_usage_stats_tool(backend):
+    async with Client(module.server) as client:
+        report = text(await client.call_tool("usage_stats", {}))
+    assert report.startswith("1 runs in the last 30 days.")
+    assert "MCP harness: Usage: 12 model calls" in report and "API providers" not in report
+    assert '- book 1 "book.epub": 1 runs, 12 calls, 30.1k tokens' in report

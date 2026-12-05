@@ -20,7 +20,7 @@ export function ProgressPanel({
   progress: BookProgress | null;
   unitName: string; // "pages" | "chapters"
   unitAbbr: string;
-  spent: string | null;
+  spent: { value: string; estimated: boolean } | null;
 }) {
   const total = progress?.total_units ?? 0;
   const done = progress?.completed_units ?? 0;
@@ -65,8 +65,8 @@ export function ProgressPanel({
           </dd>
         </div>
         <div>
-          <dt className="text-xs text-faint">Spent (est.)</dt>
-          <dd className="m-0 font-semibold">{spent ?? "—"}</dd>
+          <dt className="text-xs text-faint">{spent && !spent.estimated ? "Spent" : "Spent (est.)"}</dt>
+          <dd className="m-0 font-semibold">{spent?.value ?? "—"}</dd>
         </div>
       </dl>
     </Card>

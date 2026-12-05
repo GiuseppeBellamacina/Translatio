@@ -14,6 +14,7 @@ Glossary and compendium are persisted by their live stores (``app/knowledge/stor
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import delete, func, select, update
 
@@ -30,6 +31,7 @@ from app.db.models import (
     TranslationJob,
 )
 from app.services.documents import Translations, Unit
+from app.services.usage import RunUsage
 
 
 @dataclass
@@ -57,9 +59,11 @@ async def recover_interrupted_jobs() -> None:
 
 
 class JobStore:
-    def __init__(self, book_id: int):
+    def __init__(self, book_id: int, usage: RunUsage | None = None, prices: Any = None):
         self.book_id = book_id
         self.job_id: int | None = None
+        self.usage = usage  # the run's statistics, saved with every unit and at the end
+        self.prices = prices  # for their cost
 
     async def prepare(self, units: list[Unit], restart: bool = False) -> ResumeState:
         """Ensure a Chapter row per unit and load the resume checkpoint.
@@ -163,6 +167,8 @@ class JobStore:
                 job.error_message = error
                 job.completed_at = datetime.utcnow()
                 job.progress = (book.translated_chapters or 0) / max(1, book.total_chapters or 1)
+                if self.usage is not None:
+                    job.stats = self.usage.to_dict(self.prices)
             await db.commit()
 
     # --- helpers --------------------------------------------------------------
@@ -242,6 +248,9 @@ class JobStore:
             complete = translations is not None and None not in translations
             chapter.status = ChapterStatus.completed if complete else ChapterStatus.failed
             await db.flush()
+            if self.usage is not None and self.job_id:  # a crash keeps the stats this far
+                job = await db.get(TranslationJob, self.job_id)
+                job.stats = self.usage.to_dict(self.prices)
             book = await db.get(Book, self.book_id)
             book.translated_chapters = await db.scalar(
                 select(func.count())

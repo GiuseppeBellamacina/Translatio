@@ -12,7 +12,7 @@ erased and the translation lettered into each bubble.
 
 - **Same format, same layout**: EPUB in → EPUB out, PDF in → PDF out, CBZ in → CBZ out. Structure, images, inline formatting and page layout are kept; PDF text is re-typeset in place with metric-compatible fonts (subset, so the file stays the size of the original).
 - **Or continuous text (PDF)**: with the *Continuous text* switch the translated PDF is laid out again as one flow at the book's own size — no half-empty pages before an illustration, chapters on a new page, illustrations right after the page where the text reaches them, footers, outline and contents links renumbered. The page count may change. `scripts/reflow_pdf.py` does the same for PDFs already translated.
-- **Agentic pipeline on LangGraph**: analysis → per chunk *context → translate → review → learn → finalize* → doubt review ([diagram below](#how-a-chapter-is-translated)). A reviewer flags only major issues and the chunk is retranslated with them.
+- **Agentic pipeline on LangGraph**: analysis → per chunk *context → translate → review → learn → finalize* → doubt review ([diagram below](#how-a-chapter-is-translated)). A reviewer flags only major issues; its correction is taken when it keeps the chunk's paragraphs and markup, otherwise the chunk is retranslated with them.
 - **Glossary**: built while translating, enforced; near-duplicates (*Demon Kings* / *Demon King*, *Kingdom of Asura* / *Asura Kingdom*, spelling variants) are recognised and never added twice. Each prompt gets only the terms its passage uses (plurals and possessives included), the passage's own first.
 - **Compendium**: characters with their gender, aliases and translation notes, plus places, organizations, items and other recurring elements, shown by kind. English often leaves gender implicit, Italian never does: the translator uses it for every agreement and the reviewer treats a wrong gender as a major issue. A guessed gender is corrected when the text proves otherwise (the quote is kept as evidence).
 - **Edit while translating**: change or delete a single glossary term or compendium entry at any time; the running job uses it from the next chunk.
@@ -23,6 +23,7 @@ erased and the translation lettered into each bubble.
 - **Queues**: upload several books at once, translate them in order or in parallel on the server, reorder them by drag and drop, add books to a running queue, and share glossary and compendium live across a series. The translate page follows the queue to its next book.
 - **Resumable**: progress is checkpointed per chunk. Pause, a closed page, a crash or a restart never lose finished work; failed parts are retried on resume.
 - **Live view**: progress, ETA, cost so far, the current passage side by side and a filterable activity log.
+- **Execution statistics**: every run counts its model calls, tokens in and out (thinking and cached ones apart), failures, time and cost per model and step — the provider's own token counts, estimated for a harness, which also reports how long requests waited for it and how many answers it had to correct. On the translate page (this run or all of a book's runs) and on the **Usage** page (per day, model and book, API and harness apart).
 - **Cost estimate** per model before you start, from the book's real chunks and daily-updated prices.
 - **Providers**: OpenAI, Anthropic, OpenRouter, Ollama, any OpenAI-compatible endpoint; models listed live from each provider; rate limits, retries with backoff and per-provider concurrency.
 - **Your agent as the model (MCP)**: with the *Harness (MCP)* provider Translatio calls no API — an MCP client such as Claude Code answers every model call through `mcp-server/`, and can upload books, start them and download the result while you follow the run on the site ([MCP harness](#mcp-harness)).
@@ -134,12 +135,17 @@ or in Docker with `docker-compose.mcp.yml`. A run can also be started from the s
 **Harness (MCP)** provider: the connected harness then takes its requests. Setup, tools and the
 REST routes behind them are in [mcp-server/README.md](mcp-server/README.md).
 
+A harness run's statistics (requests answered, estimated tokens, waiting and working time
+per request, answers refused) are on the translate and Usage pages, and in the harness's
+`get_progress` and `usage_stats` tools.
+
 ## Usage
 
 1. **Upload** one or more EPUB/PDF files, or manga chapters as CBZ/ZIP or as a folder of page images (see [Manga mode](#manga-mode)). A single book shows its cost estimate per model.
 2. **Translate**: pick provider, model, optional reviewer model, languages and style, then start — or **Queue N books** to translate several in a row.
 3. **Follow** the progress live; edit the glossary and the compendium whenever the translation is paused. You can close the page: the job runs on the server.
 4. **Preview** original and translation side by side, then **Download** the translated file.
+5. **Usage** shows what the runs spent: calls, tokens, time and cost, through API providers or the MCP harness.
 
 ## Configuration
 

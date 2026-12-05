@@ -111,6 +111,9 @@ class Translatio:
     async def resume(self) -> dict:
         return await self.json("POST", "/api/queue/start")
 
+    async def stats(self, days: int) -> dict:
+        return await self.json("GET", "/api/stats", params={"days": days})
+
     # --- harness requests ---
 
     async def harness(self, book_id: int | None = None) -> dict:
