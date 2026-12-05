@@ -21,20 +21,16 @@ Future work, most of it on manga mode. Where things stand: [docs/manga-plan.md](
 - [ ] **Reading order inside a panel**: 0.94 on development pages and 0.91 on held-out ones. The cuts along the gutters are right; the errors are the order of bubbles within one panel and complex layouts (page 32: a big bubble opens a fake gutter once it is painted out). Options:
   - order by bubble tails or speaker position;
   - a panel detector without a non-commercial licence (Magi v2 has one).
-- [ ] **Lettered sound effects with the local OCR**: only the vision OCR marks them (`[BAM]`), so easyocr lets "TOSS" or "SNIFF" through. Options:
-  - a list of onomatopoeia per language plus short all-caps words outside dialogue;
-  - a small classifier on the crops.
+- [ ] **Lettered sound effects with the local OCR**: the vision OCR marks them (`[BAM]`); for easyocr, `ocr.looks_like_sfx` drops short non-dialogue text made only of sounds (a list of onomatopoeia, stretched letters "AAAH", repeated syllables "DOKIDOKI", katakana). Sounds outside the list still pass; a small classifier on the crops would catch them.
 - [ ] **Vertical lettering** for Japanese and Chinese targets: CJK is lettered horizontally today, through MuPDF's fallback font.
-- [ ] **Bubble shape**: the room is a rectangle, the bubble's inscribed width over its height. Use the bubble's real outline (a mask from the detector, or a distance transform of the clean page) and per-line widths.
-- [ ] **Hyphenation** of long words in narrow bubbles (e.g. pyphen for the target language).
+- [ ] **Bubble shape**: the text takes the rectangle inscribed in the bubble's oval (several proportions) where it letters largest. A bubble that is not an oval (a cloud, a jagged shout) needs its real outline: a mask from the detector, or a distance transform of the clean page, and per-line widths.
 - [ ] **Erasing over gradients and screentone inside bubbles**: they go to LaMa and may leave smudges. Check on more pages; maybe a dedicated screentone fill.
 - [ ] **OCR leftovers**: the vision OCR sometimes keeps a hyphen inside a word ("COMUN-QUE"), which a translation hides. Handle it if it shows in untranslated text.
-- [ ] **Cost estimate**: unread pages are reported but the OCR itself is not priced. Add the vision model's per-page cost once the OCR model is chosen in the estimate.
 - [ ] **Speakers → compendium**: knowing who says each line would fix gender agreement in dialogue. The plan's source, Magi v2, is non-commercial; look for an alternative.
 
 ## Improvements
 
-- [ ] **Webtoons** (long vertical strips): split tall images into page-sized slices for detection, then stitch them back.
+- [ ] **Webtoons on real strips**: detection runs on overlapping slices of a tall page (`detect.slices`); OCR, erasing and lettering take the whole strip and were never tried on a real one.
+
 - [ ] **CPU-only machines**: the ML service falls back to CPU but was never tried there; measure it and document what to expect.
 - [ ] **README screenshots of manga mode**: the test chapter is copyrighted. Use pages with an open licence, or synthetic ones.
-- [ ] **Per-book reading direction**: manga are read right to left; add a switch for western comics (left to right), which today exists only as `--ltr` in the eval script.

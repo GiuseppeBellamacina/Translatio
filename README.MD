@@ -86,15 +86,15 @@ All data — uploads, translated files and the SQLite database — lives in the 
 Manga chapters (`.cbz`/`.zip` of page images) and scanned PDFs (no text layer) are translated through the same pipeline as books — analysis, glossary, compendium, review, doubts — with one unit per page and one block per text region:
 
 1. **Read** (once per page, cached next to the upload):
-   - **Detection**: text and speech bubbles are found by [comic-text-and-bubble-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector).
-   - **Order**: regions are read panel by panel, right to left as printed manga are in every language.
+   - **Detection**: text and speech bubbles are found by [comic-text-and-bubble-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector); webtoon strips are detected in overlapping slices.
+   - **Order**: regions are read panel by panel, right to left as printed manga are in every language, or left to right for western comics (the run's **Reading order**).
    - **OCR**: by a vision model on the run's provider, or by a local OCR.
-   - **Sound effects**: drawn ones are never picked up, and lettered ones marked by the vision OCR are left alone.
+   - **Sound effects**: drawn ones are never picked up; lettered ones (marked by the vision OCR, or recognised as onomatopoeia after the local OCR) are left alone.
 2. **Erase**:
    - in plain bubbles and caption boxes the lettering is filled with the background colour;
    - text over the artwork is inpainted with [LaMa](https://github.com/advimman/lama).
 3. **Letter**:
-   - the translation goes in each bubble's inscribed area, in Comic Neue (SIL OFL; Chinese, Japanese and Korean in a built-in fallback font, horizontally), at the original size or smaller so it fits, centred;
+   - the translation goes in the area inscribed in each bubble's oval where it comes out largest, in Comic Neue (SIL OFL; Chinese, Japanese and Korean in a built-in fallback font, horizontally), at the original size or smaller so it fits, centred; long words are hyphenated in the target language when that keeps the text noticeably larger;
    - text over the artwork gets a white outline.
 
 The output has the input's format: CBZ in → CBZ out, scanned PDF in → PDF out. The preview shows the original and translated pages side by side.
@@ -110,6 +110,8 @@ The models are downloaded on first use into the `ml_models` volume (about 1.5 GB
 On the translate page of a manga, pick the **OCR model**:
 - **a vision model** on the same provider (accurate, about $0.001 a page on a cheap model);
 - **empty**, for the free local OCR (fast, but more reading errors).
+
+The cost estimate counts the pages not read yet like the ones read so far, and shows what reading them with each vision model costs.
 
 Measured results are in [docs/manga-eval.md](docs/manga-eval.md), the design is in [docs/manga-plan.md](docs/manga-plan.md) and what is left in [todo.md](todo.md).
 
