@@ -25,6 +25,7 @@ erased and the translation lettered into each bubble.
 - **Live view**: progress, ETA, cost so far, the current passage side by side and a filterable activity log.
 - **Cost estimate** per model before you start, from the book's real chunks and daily-updated prices.
 - **Providers**: OpenAI, Anthropic, OpenRouter, Ollama, any OpenAI-compatible endpoint; models listed live from each provider; rate limits, retries with backoff and per-provider concurrency.
+- **Your agent as the model (MCP)**: with the *Harness (MCP)* provider Translatio calls no API — an MCP client such as Claude Code answers every model call through `mcp-server/`, and can upload books, start them and download the result while you follow the run on the site ([MCP harness](#mcp-harness)).
 - **Manga and comics** (optional GPU service): CBZ/ZIP chapters and scanned PDFs are read with text detection and OCR, translated by the same pipeline, then the original lettering is erased and the translation lettered into each bubble ([Manga mode](#manga-mode)).
 - **Runs in Docker**: nothing to install on the host but Docker.
 
@@ -113,6 +114,24 @@ On the translate page of a manga, pick the **OCR model**:
 
 Measured results are in [docs/manga-eval.md](docs/manga-eval.md), the design is in [docs/manga-plan.md](docs/manga-plan.md) and what is left in [todo.md](todo.md).
 
+## MCP harness
+
+Instead of an API key, an agent harness can be the model: Claude Code (or any MCP client)
+connects to the MCP server in [`mcp-server/`](mcp-server/README.md), and every model call of
+the pipeline becomes a request it answers. Output, checkpoints, glossary and compendium are
+the same; the site shows the run as usual, plus what waits for the harness.
+
+```bash
+./run.ps1 start            # Translatio as usual
+claude                     # in this repository: .mcp.json starts the translatio MCP server (uv)
+> /mcp__translatio__translate_book books/novel.epub italian
+```
+
+Elsewhere: `claude mcp add translatio -- uv run --project /path/to/Translatio/mcp-server translatio-mcp`,
+or in Docker with `docker-compose.mcp.yml`. A run can also be started from the site with the
+**Harness (MCP)** provider: the connected harness then takes its requests. Setup, tools and the
+REST routes behind them are in [mcp-server/README.md](mcp-server/README.md).
+
 ## Usage
 
 1. **Upload** one or more EPUB/PDF files, or manga chapters as CBZ/ZIP or as a folder of page images (see [Manga mode](#manga-mode)). A single book shows its cost estimate per model.
@@ -171,7 +190,9 @@ Without a `providers:` section, one provider is created per known key in `.env` 
 │   ├── app/agents/        analyzer, translator, reviewer, chapter graph, glossary, compendium
 │   ├── app/services/      job runner and queue, documents (EPUB/PDF), chunker, persistence, pricing
 │   ├── app/api/           REST + WebSocket
+│   ├── app/harness/       the harness provider: model calls as requests an MCP client answers
 │   └── tests/             pytest, scripted fake LLMs (no network)
+├── mcp-server/            MCP server: an agent harness (Claude Code, …) as the model
 ├── docs/                  diagram and screenshots
 ├── config.yaml            providers and defaults
 └── docker-compose*.yml    production + development override
