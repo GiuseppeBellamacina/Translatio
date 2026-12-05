@@ -22,6 +22,7 @@ from app.services.chunker import make_chunker
 from app.services.documents import open_document
 from app.services.job_store import JobStore
 from app.services.manga import ocr, vision
+from app.services.manga.document import MangaDocument
 from app.services.translation_service import translate_document
 
 
@@ -109,6 +110,8 @@ class JobRunner:
                 code = ocr.LANGUAGE_CODES.get(source.lower(), "en")
                 return await ocr.read(image, boxes, "easyocr", code)
 
+        if isinstance(doc, MangaDocument):  # lettered with the target language's hyphenation
+            doc.target_language = config.target_language or book.target_language
         self.events.reset_log(book_id)
         store = JobStore(book_id)
         status, output_path, error = BookStatus.failed, None, None

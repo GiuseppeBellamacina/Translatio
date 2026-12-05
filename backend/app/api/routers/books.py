@@ -232,6 +232,7 @@ async def page_image(
             )
         ).scalar_one_or_none()
         if chapter and chapter.block_translations:
+            doc.target_language = book.target_language
             image = await asyncio.to_thread(doc.page, index, chapter.block_translations)
     if image:
         return Response(image, media_type="image/png")

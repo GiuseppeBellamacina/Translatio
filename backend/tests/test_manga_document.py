@@ -193,7 +193,7 @@ def test_a_folder_of_pages_is_uploaded_as_a_cbz(tmp_path, db):
 
 async def test_text_too_long_for_its_bubble_goes_to_the_doubt_review(tmp_path, monkeypatch):
     path, _, reader = _chapter(tmp_path, monkeypatch, pages=1)
-    monkeypatch.setattr(document, "fits", lambda region, text: region["text"] != "Meanwhile...")
+    monkeypatch.setattr(document, "fits", lambda region, text, language=None: region["text"] != "Meanwhile...")
     llm = ScriptedLLM()
     llm.handlers[DoubtResolution] = lambda text, call: DoubtResolution(translation="Later...")
     events = await translate(

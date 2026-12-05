@@ -45,7 +45,11 @@ def cache_dir(path: Path) -> Path:
 
 
 def _typeset(
-    image: bytes, regions: list[dict], translations: list[str | None], erased: bool
+    image: bytes,
+    regions: list[dict],
+    translations: list[str | None],
+    erased: bool,
+    language: str | None = None,
 ) -> bytes:
     """The page with each translated region lettered (typeset.py); a page whose lettering
     could not be erased gets a white box under each text."""
@@ -58,7 +62,7 @@ def _typeset(
             continue
         if not erased:
             page.draw_rect(pymupdf.Rect(region["box"]) + (-3, -3, 3, 3), color=None, fill=(1, 1, 1))
-        letter(page, region, text)
+        letter(page, region, text, language)
     return page.get_pixmap(dpi=72).tobytes("png")
 
 
@@ -71,6 +75,8 @@ class MangaDocument(Document):
         "Comic dialogue: each text goes back into its speech bubble, so keep it about as "
         "short as the original, natural and spoken."
     )
+
+    target_language: str | None = None  # set by the run: hyphenation when lettering
 
     def __init__(self, path: str | Path):
         self.path = Path(path)
@@ -183,7 +189,7 @@ class MangaDocument(Document):
                 "shorten it, keeping the meaning and the tone.",
             }
             for block, (region, text) in enumerate(zip(regions, translations or [], strict=False))
-            if text and not fits(region, text)
+            if text and not fits(region, text, self.target_language)
         ]
 
     def page(self, index: int, translations: list[str | None] | None) -> bytes | None:
@@ -196,6 +202,7 @@ class MangaDocument(Document):
             self.regions(index),
             translations,
             erased=clean.exists(),
+            language=self.target_language,
         )
 
     def save(self, path: Path, translations: Translations, reflow: bool = False) -> Path:
