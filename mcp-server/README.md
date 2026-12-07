@@ -84,7 +84,7 @@ is connected, and the activity log notes when the run waits for one.
 | `translatio_status` | backend reachable, harness requests, queue |
 | `list_books`, `upload_book(path)` | books on the server; upload an EPUB/PDF/CBZ/ZIP or a folder of manga pages |
 | `run_options()` | every setting of a run with its default: for clients that start a run themselves; normally you set them on the site |
-| `start_translation(book_id, …)` | queue a book with the harness provider: languages, style, review, analysis, glossary and compendium switches, doubt review, `ask_before_fixes`, PDF reflow, manga OCR (harness or local) and reading order, restart |
+| `start_translation(book_id, …)` | for clients without the site: refuses until `settings_confirmed=True` (the user chose the settings); `more_book_ids` + `series` queue several books sharing glossary and compendium; queue a book with the harness provider: languages, style, review, analysis, glossary and compendium switches, doubt review, `ask_before_fixes`, PDF reflow, manga OCR (harness or local) and reading order, restart |
 | `start_fixes(book_id, remember)`, `list_doubts(book_id, status)` | review a book's open doubts now (also for a completed book); list them and what the review decided |
 | `glossary`, `set_glossary_term` / `compendium`, `set_compendium_entry` | read and edit the knowledge; a changed translation or gender is followed to the passages already translated (the reply says when `start_fixes` is needed) |
 | `next_request(wait_seconds, max_requests, book_id, compact)` | take the next model call(s); long-polls up to 30 s |
