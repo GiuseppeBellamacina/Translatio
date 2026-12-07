@@ -35,7 +35,9 @@ class Backend:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path, request.method
         if path == "/api/harness":
-            return httpx.Response(200, json={"waiting": 2, "working": 0, "answered": 0, "stalled": True})
+            return httpx.Response(
+                200, json={"waiting": 2, "working": 0, "answered": 0, "stalled": True}
+            )
         if path == "/api/harness/next":
             taken, self.pending = self.pending[:1], self.pending[1:]
             return httpx.Response(200, json={"requests": taken, "status": {}})
@@ -169,3 +171,50 @@ async def test_a_stalled_run_says_how_to_resume(backend):
     async with Client(module.server) as client:
         progress = text(await client.call_tool("get_progress", {"book_id": 1}))
     assert "STALLED" in progress and "translatio-worker" in progress
+
+
+async def test_settings_fixes_and_knowledge_tools(backend):
+    base = backend.__call__
+
+    def routes(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/books/1/fixes":
+            return httpx.Response(200, json={"started": True})
+        if path == "/api/books/1/bookmarks":
+            row = {"unit": 0, "block": 2, "quote": "il faro", "reason": "now la luce",
+                   "status": "open", "resolution": None}  # fmt: skip
+            return httpx.Response(200, json=[row])
+        if path == "/api/glossary/1":
+            return httpx.Response(200, json=[{"id": 9, "source_term": "Lighthouse"}])
+        if path.startswith("/api/glossary/1/entry"):
+            backend.saved = (request.method, path, json.loads(request.content))
+            return httpx.Response(200, json={"bookmarked": 80, "fixing": False, "confirm": True})
+        return base(request)
+
+    module.api = Translatio("http://t", transport=httpx.MockTransport(routes))
+    async with Client(module.server) as client:
+        assert "review (on)" in text(await client.call_tool("run_options", {}))
+        await client.call_tool(
+            "start_translation", {"book_id": 1, "review": False, "use_glossary": False}
+        )
+        assert backend.queued[-1]["enable_review"] is False
+        assert backend.queued[-1]["use_glossary"] is False
+        assert "launch translatio-worker" in text(
+            await client.call_tool("start_fixes", {"book_id": 1})
+        )
+        assert "il faro" in text(await client.call_tool("list_doubts", {"book_id": 1}))
+        saved = text(
+            await client.call_tool(
+                "set_glossary_term",
+                {"book_id": 1, "source_term": "lighthouse", "target_term": "faro"},
+            )
+        )
+    assert backend.saved[:2] == ("PUT", "/api/glossary/1/entry/9")  # same term, found by name
+    assert "80 translated passages need fixing" in saved and "start_fixes" in saved
+
+
+async def test_the_prompt_asks_for_settings_and_sets_the_workers():
+    async with Client(module.server) as client:
+        prompt = await client.get_prompt("translate_book", {"path": "b.epub", "workers": "4"})
+    body = prompt.messages[0].content.text
+    assert "run_options()" in body and "up to 4 translatio-worker" in body

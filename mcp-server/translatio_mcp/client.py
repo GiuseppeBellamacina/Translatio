@@ -111,6 +111,30 @@ class Translatio:
     async def resume(self) -> dict:
         return await self.json("POST", "/api/queue/start")
 
+    async def start_fixes(self, book_id: int, remember: bool) -> dict:
+        return await self.json("POST", f"/api/books/{book_id}/fixes", json={"remember": remember})
+
+    async def bookmarks(self, book_id: int) -> list[dict]:
+        return await self.json("GET", f"/api/books/{book_id}/bookmarks")
+
+    async def knowledge(self, kind: str, book_id: int) -> list[dict]:
+        return await self.json("GET", f"/api/{kind}/{book_id}")
+
+    async def save_entry(self, kind: str, book_id: int, entry: dict, key: str) -> dict:
+        """Create the entry, or change the one with the same ``key`` field (case ignored)."""
+        found = next(
+            (
+                e
+                for e in await self.knowledge(kind, book_id)
+                if str(e[key]).strip().lower() == str(entry[key]).strip().lower()
+            ),
+            None,
+        )
+        path = f"/api/{kind}/{book_id}/entry"
+        if found is None:
+            return await self.json("POST", path, json=entry)
+        return await self.json("PUT", f"{path}/{found['id']}", json=entry)
+
     async def stats(self, days: int) -> dict:
         return await self.json("GET", "/api/stats", params={"days": days})
 
