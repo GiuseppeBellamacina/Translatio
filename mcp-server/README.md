@@ -59,9 +59,9 @@ Ask the harness, for example in Claude Code:
 or in your own words ("translate books/novel.epub into Italian with translatio"). The prompt
 and the server's instructions tell it the loop:
 
-1. `upload_book(path)` → `start_translation(book_id, target_language)` (or start it from the
+1. `upload_book(path)` → `run_options()`, the harness asks you for the settings → `start_translation(book_id, …)` (or start it from the
    site: pick the **Harness (MCP)** provider);
-2. launch up to 2 `translatio-worker` subagents (`.claude/agents/translatio-worker.md`, sonnet):
+2. launch `translatio-worker` subagents (2 by default; `/mcp__translatio__translate_book book.epub italian 4` sets 4, max 8; more than the provider's Concurrency only waits) (`.claude/agents/translatio-worker.md`, sonnet):
    each does `next_request()` → what it asks → `submit_response(request_id, result)` for up to
    8 requests in a fresh context and returns `DONE`/`BUSY`/`IDLE n`; the main conversation
    never holds the requests (they carry the whole LangGraph context, so nothing else is
@@ -79,7 +79,10 @@ is connected, and the activity log notes when the run waits for one.
 |---|---|
 | `translatio_status` | backend reachable, harness requests, queue |
 | `list_books`, `upload_book(path)` | books on the server; upload an EPUB/PDF/CBZ/ZIP or a folder of manga pages |
-| `start_translation(book_id, …)` | queue a book with the harness provider (languages, style, review, restart, manga OCR by the harness or local) |
+| `run_options()` | every setting of a run with its default: the harness shows them to you and asks BEFORE starting (`translate_book` does it) |
+| `start_translation(book_id, …)` | queue a book with the harness provider: languages, style, review, analysis, glossary and compendium switches, doubt review, `ask_before_fixes`, PDF reflow, manga OCR (harness or local) and reading order, restart |
+| `start_fixes(book_id, remember)`, `list_doubts(book_id, status)` | review a book's open doubts now (also for a completed book); list them and what the review decided |
+| `glossary`, `set_glossary_term` / `compendium`, `set_compendium_entry` | read and edit the knowledge; a changed translation or gender is followed to the passages already translated (the reply says when `start_fixes` is needed) |
 | `next_request(wait_seconds, max_requests, book_id, compact)` | take the next model call(s); long-polls up to 30 s |
 | `submit_response(request_id, result)` | answer: a JSON object matching the request's schema (text when it has none) |
 | `reject_request`, `release_request`, `show_request` | decline, give back, or print a request again in full |

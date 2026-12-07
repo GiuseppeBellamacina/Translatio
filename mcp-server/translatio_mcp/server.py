@@ -32,8 +32,9 @@ review, glossary, compendium, doubt review). Through this server YOU are that LL
 makes no API call, it hands you each model call as a request.
 
 How to translate a book:
-1. upload_book(path) (or list_books for one already uploaded), then
-   start_translation(book_id, target_language).
+1. upload_book(path) (or list_books for one already uploaded). BEFORE starting, call
+   run_options() and let the user choose the settings (as they would on the site); then
+   start_translation(book_id, ...). The user may also pick the number of subagents.
 2. Answering requests costs context: every request carries the prompt, glossary and text, and
    the conversation would grow with each one. So do NOT answer them yourself: launch up to 2
    `translatio-worker` subagents in parallel (Agent tool, subagent_type "translatio-worker",
@@ -43,7 +44,10 @@ How to translate a book:
    request is offered again. Keep that loop until a worker returns IDLE and translatio_status
    shows no running book (STALLED there means no worker is answering: launch one).
    Without subagents, loop next_request() -> answer -> submit_response() yourself.
-3. download_translation(book_id) saves the translated file locally.
+3. Glossary/compendium edits (set_glossary_term, set_compendium_entry), list_doubts and
+   start_fixes also work on completed books: the doubt reviews they cause are `doubt`
+   requests, so launch workers again afterwards. Manga pages need `ocr` requests too.
+4. download_translation(book_id) saves the translated file locally.
 
 Rules for the answers: translate faithfully and completely (never summarise or skip text),
 keep the paragraph count and every inline placeholder (<1>...</1>, <2/>) exactly as the
@@ -215,7 +219,7 @@ async def _idle_message() -> str:
         ]
         for item in active + waiting:
             lines.append(
-                f"- book {item['book_id']} \"{item['filename']}\": {item['status']}, "
+                f'- book {item["book_id"]} "{item["filename"]}": {item["status"]}, '
                 f"{item['completed_units']}/{item['total_units']} units"
             )
         return "\n".join(lines)
@@ -224,7 +228,7 @@ async def _idle_message() -> str:
     paused = [i for i in items if i["status"] == "paused"]
     for item in done[-5:]:
         lines.append(
-            f"- book {item['book_id']} \"{item['filename']}\": {item['status']}"
+            f'- book {item["book_id"]} "{item["filename"]}": {item["status"]}'
             + (" (download_translation saves it)" if item["status"] == "done" else "")
         )
     if paused:
@@ -251,7 +255,7 @@ async def translatio_status() -> str:
         lines.append(STALLED)
     for item in queue["items"]:
         lines.append(
-            f"- book {item['book_id']} \"{item['filename']}\": {item['status']}, "
+            f'- book {item["book_id"]} "{item["filename"]}": {item["status"]}, '
             f"{item['completed_units']}/{item['total_units']} units"
         )
     return "\n".join(lines)
@@ -264,7 +268,7 @@ async def list_books() -> str:
     if not books:
         return "No books yet: upload one with upload_book(path)."
     return "\n".join(
-        f"- book {b['id']} \"{b['filename']}\": {b['status']}, {_units(b)}, "
+        f'- book {b["id"]} "{b["filename"]}": {b["status"]}, {_units(b)}, '
         f"{b['source_language']} → {b['target_language']}" + (" (manga)" if b.get("manga") else "")
         for b in books
     )
@@ -280,12 +284,38 @@ async def upload_book(path: str) -> str:
     book = await _call(api.upload(file))
     _names[book["id"]] = book["filename"]
     return (
-        f"Uploaded as book {book['id']} \"{book['filename']}\": {_units(book)}, "
+        f'Uploaded as book {book["id"]} "{book["filename"]}": {_units(book)}, '
         f"source language {book['source_language']}"
         + (" (manga: the pages are read with OCR first)" if book.get("manga") else "")
         + f". Start it with start_translation({book['id']}, target_language=...). "
         f"Site: {WEB_URL}/translate/{book['id']}"
     )
+
+
+RUN_OPTIONS = """\
+Settings of a run (start_translation arguments; the defaults are Translatio's own):
+- target_language / source_language: e.g. "italian", "english" (default: the book's own).
+- style_instructions: free text added to the translator's prompt (tone, register, names).
+- review (on): a second pass checks each translated chunk; off halves the requests, less quality.
+- analysis (on): reads the book first (summary, characters) to seed glossary and compendium.
+- use_glossary / learn_glossary / enforce_glossary (on): consult it, add terms, apply it exactly.
+- use_compendium / learn_compendium (on): characters/places with gender, for agreement.
+- doubt_review (on): at the end the passages translated with doubts are reviewed once more.
+- ask_before_fixes (on): after a glossary/compendium edit touching many passages, ask first.
+- reflow_pdf (off, PDF only): output as continuous text, the page count may change.
+- ocr (manga only): "harness" = you read the lettering from page images; "local" = Translatio's
+  OCR service (no tokens). reading_order (manga): "rtl" (manga) or "ltr" (western comics).
+- restart (off): discard saved progress. Do not use it to resume a stopped book.
+Also the number of translatio-worker subagents (default 2): more workers only help up to the
+provider's Concurrency (Providers page, default 2).
+"""
+
+
+@server.tool(structured_output=False)
+async def run_options() -> str:
+    """The settings start_translation accepts, with their defaults. Show them to the user
+    and let them choose BEFORE starting a run."""
+    return RUN_OPTIONS
 
 
 @server.tool(structured_output=False)
@@ -299,14 +329,19 @@ async def start_translation(
     doubt_review: bool = True,
     reflow_pdf: bool = False,
     ocr: Literal["harness", "local"] = "harness",
+    analysis: bool = True,
+    use_glossary: bool = True,
+    learn_glossary: bool = True,
+    enforce_glossary: bool = True,
+    use_compendium: bool = True,
+    learn_compendium: bool = True,
+    ask_before_fixes: bool = True,
+    reading_order: Literal["rtl", "ltr"] = "rtl",
 ) -> str:
     """Translate (or resume) a book with you as the model: it joins Translatio's queue.
 
-    target_language/source_language: e.g. "italian", "english" (default: the book's own).
-    review: a second pass checks each translated chunk. restart: discard saved progress.
-    ocr (manga only): "harness" = you read the page lettering from images; "local" = the
-    OCR of Translatio's ML service.
-    Then call next_request() in a loop.
+    Call run_options() first and let the user choose the settings: this starts at once.
+    Then launch translatio-worker subagents (or call next_request() in a loop).
     """
     book = await _call(api.book(book_id))
     provider = await _call(api.harness_provider())
@@ -321,15 +356,132 @@ async def start_translation(
         "source_language": source_language,
         "target_language": target_language,
         "ocr_model": "harness" if book.get("manga") and ocr == "harness" else "",
+        "analysis": analysis,
+        "use_glossary": use_glossary,
+        "learn_glossary": learn_glossary,
+        "enforce_glossary": enforce_glossary,
+        "use_compendium": use_compendium,
+        "learn_compendium": learn_compendium,
+        "ask_before_fixes": ask_before_fixes,
+        "reading_order": reading_order,
     }
     await _call(api.enqueue([book_id], config))
     _names[book_id] = book["filename"]
     target = target_language or book["target_language"]
     return (
         f'Book {book_id} "{book["filename"]}" queued: {source_language or book["source_language"]}'
-        f" → {target}, provider \"{provider['name']}\". Now call next_request() in a loop and "
-        f"answer every request. The user can follow it at {WEB_URL}/translate/{book_id}"
+        f' → {target}, provider "{provider["name"]}". Now launch the translatio-worker '
+        f"subagents. The user can follow it at {WEB_URL}/translate/{book_id}"
     )
+
+
+@server.tool(structured_output=False)
+async def start_fixes(book_id: int, remember: bool = False) -> str:
+    """Review a book's open doubts now (a review-only run for a completed book). Needed when
+    a glossary/compendium edit asked for confirmation, or to re-run the doubt review. Then
+    launch translatio-worker subagents: the review arrives as `doubt` requests.
+    remember: the user said yes, do not ask again for this book."""
+    started = (await _call(api.start_fixes(book_id, remember)))["started"]
+    if not started:
+        return (
+            "Not started: the book is not completed (a partly translated book reviews its "
+            "doubts in its next run: resume_translations / start_translation)."
+        )
+    return "Doubt review started: launch translatio-worker subagents to answer its requests."
+
+
+@server.tool(structured_output=False)
+async def list_doubts(book_id: int, status: str = "open") -> str:
+    """The passages translated with doubts and what the review decided (status: open,
+    fixed, kept, or all)."""
+    rows = await _call(api.bookmarks(book_id))
+    rows = [r for r in rows if status == "all" or r["status"] == status]
+    if not rows:
+        return f"No {status} doubts for book {book_id}."
+    lines = [
+        f"- unit {r['unit'] + 1} block {r['block'] + 1} [{r['status']}] “{r['quote']}”: "
+        f"{r['reason']}" + (f" → {r['resolution']}" if r.get("resolution") else "")
+        for r in rows[:50]
+    ]
+    return "\n".join(lines + ([f"(+{len(rows) - 50} more)"] if len(rows) > 50 else []))
+
+
+def _follow(result: dict) -> str:
+    if result.get("confirm"):
+        return (
+            f" {result['bookmarked']} translated passages need fixing: call "
+            "start_fixes(book_id, remember=True) if the user agrees."
+        )
+    if result.get("fixing"):
+        return " The passages are being fixed: launch translatio-worker subagents."
+    if result.get("bookmarked"):
+        return f" {result['bookmarked']} passages bookmarked for the next doubt review."
+    return ""
+
+
+@server.tool(structured_output=False)
+async def glossary(book_id: int) -> str:
+    """The book's glossary (term → translation)."""
+    rows = await _call(api.knowledge("glossary", book_id))
+    return (
+        "\n".join(
+            f"- {r['source_term']} → {'(keep)' if r['do_not_translate'] else r['target_term']}"
+            + (" [yours]" if r.get("user_edited") else "")
+            for r in rows
+        )
+        or "The glossary is empty."
+    )
+
+
+@server.tool(structured_output=False)
+async def set_glossary_term(
+    book_id: int,
+    source_term: str,
+    target_term: str,
+    do_not_translate: bool = False,
+    context: str | None = None,
+) -> str:
+    """Add a glossary term or change its translation (also while translating). Changing it
+    follows the change to the passages already translated."""
+    entry = {
+        "source_term": source_term,
+        "target_term": target_term,
+        "do_not_translate": do_not_translate,
+        "context": context,
+    }
+    result = await _call(api.save_entry("glossary", book_id, entry, "source_term"))
+    return f"Saved {source_term} → {target_term}." + _follow(result)
+
+
+@server.tool(structured_output=False)
+async def compendium(book_id: int) -> str:
+    """The book's compendium: characters, places and other elements with their gender."""
+    rows = await _call(api.knowledge("compendium", book_id))
+    return (
+        "\n".join(
+            f"- {r['name']} ({r['kind']}, {r['gender']})"
+            + (f", aliases: {', '.join(r['aliases'])}" if r["aliases"] else "")
+            + (f": {r['notes']}" if r["notes"] else "")
+            for r in rows
+        )
+        or "The compendium is empty."
+    )
+
+
+@server.tool(structured_output=False)
+async def set_compendium_entry(
+    book_id: int,
+    name: str,
+    gender: Literal["male", "female", "unknown", "n/a"] = "unknown",
+    kind: Literal["character", "place", "organization", "item", "other"] = "character",
+    aliases: list[str] | None = None,
+    notes: str = "",
+) -> str:
+    """Add a compendium entry or change it (same name). A new gender is followed to the
+    passages already translated."""
+    entry = {"name": name, "kind": kind, "gender": gender, "aliases": aliases or [], "notes": notes}
+    result = await _call(api.save_entry("compendium", book_id, entry, "name"))
+    return f"Saved {name} ({gender})." + _follow(result)
 
 
 @server.tool(structured_output=False)
@@ -444,7 +596,7 @@ async def usage_stats(days: int = 30) -> str:
             )
     for book in stats["books"][:10]:
         lines.append(
-            f"- book {book['book_id']} \"{book['filename']}\": {book['runs']} runs, "
+            f'- book {book["book_id"]} "{book["filename"]}": {book["runs"]} runs, '
             f"{book['calls']} calls, {_tokens(book['input_tokens'] + book['output_tokens'])} tokens"
         )
     lines.append(f"Site: {WEB_URL}/usage")
@@ -486,19 +638,25 @@ async def download_translation(book_id: int, destination: str | None = None) -> 
 
 
 @server.prompt()
-def translate_book(path: str, target_language: str = "italian") -> str:
+def translate_book(path: str, target_language: str = "italian", workers: int = 2) -> str:
     """Translate a book end to end with Translatio, you being the model."""
+    workers = max(1, min(workers, 8))
     return f"""Translate the book at {path} into {target_language} with Translatio, acting as \
 its language model through the translatio MCP tools:
 
-1. upload_book("{path}") (if list_books shows it already, use that book), then
-   start_translation(book_id, target_language="{target_language}").
-2. Do not answer the requests yourself (they would fill your context): launch up to 2
-   translatio-worker subagents in parallel (subagent_type "translatio-worker", prompt
-   "book_id=N"). Each answers up to 8 requests and returns DONE n / BUSY n / IDLE n. Launch
-   new ones until a worker returns IDLE and translatio_status shows nothing running; if it
-   shows STALLED, launch a worker. Do not read or repeat the requests.
-3. download_translation(book_id) and tell me where the file was saved.
+1. upload_book("{path}") (if list_books shows it already, use that book).
+2. Settings come BEFORE the start: call run_options(), then ask me which to change (use the \
+question tool when you have one: language, review, glossary/compendium, doubt review, style, \
+OCR for manga, PDF reflow, how many subagents; offer "defaults" as the first choice). Only \
+then call start_translation(book_id, ...) with my choices.
+3. Do not answer the requests yourself (they would fill your context): launch up to \
+{workers} translatio-worker subagents in parallel (subagent_type "translatio-worker", prompt \
+"book_id=N"), unless I choose another number. Each answers up to 8 requests and returns \
+DONE n / BUSY n / IDLE n. Launch new ones until a worker returns IDLE and translatio_status \
+shows nothing running; if it shows STALLED, launch a worker. Do not read the requests.
+4. Doubts and fixes arrive as `doubt` requests, also after the book is complete: after \
+set_glossary_term / set_compendium_entry or start_fixes launch workers again.
+5. download_translation(book_id) and tell me where the file was saved.
 
 Do not ask me for confirmation between requests: I follow the progress on the Translatio site."""
 
