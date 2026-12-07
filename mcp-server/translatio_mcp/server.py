@@ -250,13 +250,15 @@ async def translatio_status() -> str:
     health = await _call(api.json("GET", "/health"))
     harness = await _call(api.harness())
     queue = await _call(api.queue())
+    workers = (await _call(api.settings())).get("harness_workers", 2)
     lines = [
         f"Translatio at {api.base_url}: {health.get('status')}. Site: {WEB_URL}",
-        f"Harness requests: {harness['waiting']} waiting, {harness['working']} taken, "
-        f"{harness['answered']} answered in this run of the server.",
+        (
+            f"Harness requests: {harness['waiting']} waiting, {harness['working']} taken, "
+            f"{harness['answered']} answered in this run of the server."
+        ),
         f"Queue: {'running' if queue['running'] else 'stopped'}",
-        f"Subagents to launch: {(await _call(api.settings())).get('harness_workers', 2)}"
-        " (chosen on the Translatio site)",
+        f"Subagents to launch: {workers} (chosen on the Translatio site)",
     ]
     if harness.get("stalled"):
         lines.append(STALLED)
@@ -310,8 +312,9 @@ Settings of a run (start_translation arguments; the defaults are Translatio's ow
 - doubt_review (on): at the end the passages translated with doubts are reviewed once more.
 - ask_before_fixes (on): after a glossary/compendium edit touching many passages, ask first.
 - reflow_pdf (off, PDF only): output as continuous text, the page count may change.
-- ocr (manga only): "harness" = you read the lettering from page images; "local" = Translatio's
-  OCR service (no tokens). reading_order (manga): "rtl" (manga) or "ltr" (western comics).
+- ocr (manga only): "harness" = you read the lettering from page images (heavy: every request
+  carries images); "local" = Translatio's OCR service (no tokens, needs the manga ML service
+  running: docker-compose.manga.yml). reading_order (manga): "rtl" (manga) or "ltr" (western comics).
 - restart (off): discard saved progress. Do not use it to resume a stopped book.
 Also the number of translatio-worker subagents (default 2): more workers only help up to the
 provider's Concurrency (Providers page, default 2).
@@ -344,12 +347,23 @@ async def start_translation(
     learn_compendium: bool = True,
     ask_before_fixes: bool = True,
     reading_order: Literal["rtl", "ltr"] = "rtl",
+    settings_confirmed: bool = False,
+    more_book_ids: list[int] | None = None,
+    series: bool = False,
 ) -> str:
     """Translate (or resume) a book with you as the model: it joins Translatio's queue.
 
-    Call run_options() first and let the user choose the settings: this starts at once.
-    Then launch translatio-worker subagents (or call next_request() in a loop).
+    The user normally configures and starts runs on the site. Here, ask the user for the
+    settings (run_options) and pass settings_confirmed=True, or nothing starts.
+    more_book_ids: more books in the same queue with the same settings; series: they share
+    one glossary and compendium. Then launch translatio-worker subagents.
     """
+    if not settings_confirmed:
+        return (
+            "Not started: the settings must be chosen by the user (on the Translatio site, or "
+            "ask them now). Show them this and call again with settings_confirmed=True:\n"
+            + RUN_OPTIONS
+        )
     book = await _call(api.book(book_id))
     provider = await _call(api.harness_provider())
     config = {
@@ -372,13 +386,15 @@ async def start_translation(
         "ask_before_fixes": ask_before_fixes,
         "reading_order": reading_order,
     }
-    await _call(api.enqueue([book_id], config))
+    ids = [book_id, *(more_book_ids or [])]
+    await _call(api.enqueue(ids, {**config, "keep_glossary": series, "keep_compendium": series}))
     _names[book_id] = book["filename"]
     target = target_language or book["target_language"]
     return (
         f'Book {book_id} "{book["filename"]}" queued: {source_language or book["source_language"]}'
         f' → {target}, provider "{provider["name"]}". Now launch the translatio-worker '
         f"subagents. The user can follow it at {WEB_URL}/translate/{book_id}"
+        + (f" ({len(ids)} books queued{', as a series' if series else ''})" if len(ids) > 1 else "")
     )
 
 

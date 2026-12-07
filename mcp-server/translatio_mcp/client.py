@@ -77,7 +77,9 @@ class Translatio:
         if response.status_code != 200:
             raise TranslatioError(f"No translated file for book {book_id}: {_detail(response)}")
         disposition = response.headers.get("content-disposition", "")
-        match = re.search(r"filename\*=utf-8''([^;]+)|filename=\"?([^\";]+)", disposition, re.I)
+        match = re.search(
+            r"filename\*=utf-8''([^;]+)|filename=\"?([^\";]+)", disposition, re.IGNORECASE
+        )
         name = Path(unquote(match[1] or match[2])).name if match else ""
         return name or f"translated_{book_id}", response.content
 
@@ -176,6 +178,6 @@ class Translatio:
 def _detail(response: httpx.Response) -> str:
     try:
         detail = response.json().get("detail")
-    except Exception:
+    except ValueError:  # not JSON
         return response.text[:300]
     return detail if isinstance(detail, str) else str(detail)

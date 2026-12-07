@@ -96,7 +96,18 @@ def text(result) -> str:
 
 async def test_the_harness_loop(backend, tmp_path):
     async with Client(module.server) as client:
-        started = text(await client.call_tool("start_translation", {"book_id": 1}))
+        refused = text(await client.call_tool("start_translation", {"book_id": 1}))
+        assert refused.startswith("Not started") and not backend.queued
+        started = text(
+            await client.call_tool(
+                "start_translation",
+                {"book_id": 1, "settings_confirmed": True, "more_book_ids": [2], "series": True},
+            )
+        )
+        assert "queued" in started and "2 books queued, as a series" in started
+        assert backend.queued[0]["book_ids"] == [1, 2] and backend.queued[0]["keep_glossary"]
+        backend.queued.clear()
+        await client.call_tool("start_translation", {"book_id": 1, "settings_confirmed": True})
         assert "queued" in started and backend.queued[0]["provider_id"] == 5
         assert backend.queued[0]["model"] == "harness" and backend.queued[0]["ocr_model"] == ""
 
@@ -201,7 +212,8 @@ async def test_settings_fixes_and_knowledge_tools(backend):
     async with Client(module.server) as client:
         assert "review (on)" in text(await client.call_tool("run_options", {}))
         await client.call_tool(
-            "start_translation", {"book_id": 1, "review": False, "use_glossary": False}
+            "start_translation",
+            {"book_id": 1, "review": False, "use_glossary": False, "settings_confirmed": True},
         )
         assert backend.queued[-1]["enable_review"] is False
         assert backend.queued[-1]["use_glossary"] is False
