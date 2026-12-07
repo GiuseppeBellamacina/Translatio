@@ -50,23 +50,27 @@ Files are then exchanged through `data/mcp/` (or `$TRANSLATIO_MCP_FILES`): `uplo
 
 ## Use
 
-Ask the harness, for example in Claude Code:
+Configure the book or the queue on the Translatio site as with any provider (pick **Harness
+(MCP)**, languages, review, glossary, OCR…) and start it there; the site shows the command to
+type. Then, in Claude Code, say in words what to do:
 
 ```text
-/mcp__translatio__translate_book books/novel.epub italian
+/mcp__translatio__work the queue
+/mcp__translatio__work only the book "novel.epub"
+/mcp__translatio__work continue the stalled book
 ```
 
-or in your own words ("translate books/novel.epub into Italian with translatio"). The prompt
-and the server's instructions tell it the loop:
+The prompt and the server's instructions tell it the loop:
 
-1. `upload_book(path)` → `run_options()`, the harness asks you for the settings → `start_translation(book_id, …)` (or start it from the
-   site: pick the **Harness (MCP)** provider);
-2. launch `translatio-worker` subagents (2 by default; `/mcp__translatio__translate_book book.epub italian 4` sets 4, max 8; more than the provider's Concurrency only waits) (`.claude/agents/translatio-worker.md`, sonnet):
-   each does `next_request()` → what it asks → `submit_response(request_id, result)` for up to
-   8 requests in a fresh context and returns `DONE`/`BUSY`/`IDLE n`; the main conversation
-   never holds the requests (they carry the whole LangGraph context, so nothing else is
-   needed), until a worker says nothing is translating. Without subagents the harness loops
-   `next_request`/`submit_response` itself;
+1. `translatio_status` shows the queue, stopped or stalled books and the number of subagents
+   you set (Providers → MCP harness, `harness_workers`, 1–8; more than the provider's
+   Concurrency only waits). The harness does not upload or start with its own settings;
+   `resume_translations()` runs a stopped book again from its saved progress;
+2. it launches that many `translatio-worker` subagents (`.claude/agents/translatio-worker.md`,
+   sonnet): each does `next_request()` → what it asks → `submit_response(request_id, result)`
+   for up to 8 requests in a fresh context and returns `DONE`/`BUSY`/`IDLE n`; the main
+   conversation never holds the requests (they carry the whole LangGraph context), until a
+   worker says nothing is translating. Without subagents the harness loops itself;
 3. `download_translation(book_id)` saves the translated file next to the harness.
 
 Follow it on the site: the translate page shows an **MCP harness** card (connected or not,
@@ -79,7 +83,7 @@ is connected, and the activity log notes when the run waits for one.
 |---|---|
 | `translatio_status` | backend reachable, harness requests, queue |
 | `list_books`, `upload_book(path)` | books on the server; upload an EPUB/PDF/CBZ/ZIP or a folder of manga pages |
-| `run_options()` | every setting of a run with its default: the harness shows them to you and asks BEFORE starting (`translate_book` does it) |
+| `run_options()` | every setting of a run with its default: for clients that start a run themselves; normally you set them on the site |
 | `start_translation(book_id, …)` | queue a book with the harness provider: languages, style, review, analysis, glossary and compendium switches, doubt review, `ask_before_fixes`, PDF reflow, manga OCR (harness or local) and reading order, restart |
 | `start_fixes(book_id, remember)`, `list_doubts(book_id, status)` | review a book's open doubts now (also for a completed book); list them and what the review decided |
 | `glossary`, `set_glossary_term` / `compendium`, `set_compendium_entry` | read and edit the knowledge; a changed translation or gender is followed to the passages already translated (the reply says when `start_fixes` is needed) |

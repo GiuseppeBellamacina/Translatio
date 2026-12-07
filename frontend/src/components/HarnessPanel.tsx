@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Copy, Plug } from "lucide-react";
+import { api } from "../lib/api";
+import { inputClass } from "../lib/styles";
 import type { HarnessRequest, HarnessStatus } from "../lib/api";
 import { cn } from "../lib/utils";
 import { useHarness } from "../hooks/useHarness";
@@ -13,6 +15,9 @@ const KIND_LABELS: Record<string, string> = {
   ocr: "Page reading (OCR)",
   text: "Text",
 };
+
+/** What to type in the MCP client once the run is configured and started on the site. */
+export const HARNESS_COMMAND = "/mcp__translatio__work";
 
 function seconds(s: number) {
   if (s < 60) return `${Math.round(s)} s`;
@@ -119,16 +124,46 @@ export function HarnessPanel({ bookId, running }: { bookId: number; running: boo
             Stalled: requests are waiting and no client is answering. Nothing is lost. In your
             Claude Code session ask:
           </p>
-          <CopyLine text="Launch a translatio-worker subagent and keep going until translatio_status shows nothing running" />
+          <CopyLine text={`${HARNESS_COMMAND} continue the stalled book`} />
         </div>
       )}
       {!status?.connected && (status?.waiting ?? 0) > 0 && (
         <p className="m-0 rounded-md bg-warn-soft p-3 text-[13px] text-warn">
-          The translation is waiting for a harness: start your MCP client with the translatio
-          server and ask it to answer the requests (see Providers → MCP harness).
+          The translation is waiting for a harness. In your MCP client (e.g. Claude Code) type:
         </p>
       )}
+      {!status?.connected && (status?.waiting ?? 0) > 0 && (
+        <CopyLine text={`${HARNESS_COMMAND} the queue`} />
+      )}
     </Card>
+  );
+}
+
+/** How many subagents the harness launches at once (read by its translatio_status). */
+function Workers() {
+  const [value, setValue] = useState<number | null>(null);
+  useEffect(() => {
+    api.getSettings().then((s) => setValue(s.harness_workers)).catch(() => {});
+  }, []);
+  if (value === null) return null;
+  return (
+    <label className="flex items-center gap-3 text-[13px] font-medium">
+      Subagents answering requests at once
+      <input
+        type="number"
+        min={1}
+        max={8}
+        defaultValue={value}
+        onBlur={(e) => {
+          const n = Number(e.target.value);
+          if (n >= 1 && n <= 8 && n !== value) {
+            api.updateSettings({ harness_workers: n }).then((s) => setValue(s.harness_workers));
+          }
+        }}
+        className={`${inputClass} h-9 w-20 font-normal`}
+      />
+      <span className="font-normal text-faint">more than the provider's Concurrency only waits</span>
+    </label>
   );
 }
 
@@ -182,8 +217,14 @@ export function HarnessSetup() {
         <CopyLine text="claude" />
         <span className="font-medium">Claude Code, anywhere else:</span>
         <CopyLine text="claude mcp add translatio -- uv run --project /path/to/Translatio/mcp-server translatio-mcp" />
-        <span className="font-medium">Then ask it, for example:</span>
-        <CopyLine text="/mcp__translatio__translate_book path/to/book.epub italian" />
+        <span className="font-medium">
+          Configure and start the book or the queue here (provider Harness (MCP)), then tell it in
+          your own words what to do:
+        </span>
+        <CopyLine text={`${HARNESS_COMMAND} the queue`} />
+        <CopyLine text={`${HARNESS_COMMAND} only the book "novel.epub"`} />
+        <CopyLine text={`${HARNESS_COMMAND} continue the stalled book`} />
+        <Workers />
         <span className="text-faint">
           Other harnesses: run <code className="font-mono">translatio-mcp</code> as a stdio server
           (or in Docker: docker-compose.mcp.yml). Details in mcp-server/README.md.

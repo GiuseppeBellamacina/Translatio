@@ -34,6 +34,10 @@ class Backend:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path, request.method
+        if path == "/health":
+            return httpx.Response(200, json={"status": "ok"})
+        if path == "/api/settings":
+            return httpx.Response(200, json={"harness_workers": 3})
         if path == "/api/harness":
             return httpx.Response(
                 200, json={"waiting": 2, "working": 0, "answered": 0, "stalled": True}
@@ -133,10 +137,12 @@ async def test_an_unreachable_backend_is_a_readable_error(monkeypatch):
     assert result.is_error and "Translatio is not reachable at http://t" in text(result)
 
 
-async def test_the_prompt_explains_the_loop():
+async def test_the_prompt_takes_words_not_settings():
     async with Client(module.server) as client:
-        prompt = await client.get_prompt("translate_book", {"path": "b.epub"})
-    assert "translatio-worker" in prompt.messages[0].content.text
+        prompt = await client.get_prompt("work", {"what": "continue the stalled book"})
+    body = prompt.messages[0].content.text
+    assert "continue the stalled book" in body and "translatio-worker" in body
+    assert "chosen on the Translatio site" in body and "start_translation" not in body
 
 
 STATS = {
@@ -213,8 +219,7 @@ async def test_settings_fixes_and_knowledge_tools(backend):
     assert "80 translated passages need fixing" in saved and "start_fixes" in saved
 
 
-async def test_the_prompt_asks_for_settings_and_sets_the_workers():
+async def test_status_tells_how_many_subagents_the_user_chose(backend):
     async with Client(module.server) as client:
-        prompt = await client.get_prompt("translate_book", {"path": "b.epub", "workers": "4"})
-    body = prompt.messages[0].content.text
-    assert "run_options()" in body and "up to 4 translatio-worker" in body
+        status = text(await client.call_tool("translatio_status", {}))
+    assert "Subagents to launch: 3" in status
