@@ -90,6 +90,12 @@ async def _book_name(book_id: int | None) -> str:
     return f'book {book_id} "{_names[book_id]}"'
 
 
+STALLED = (
+    "STALLED: requests are waiting and no worker is answering. Launch a translatio-worker "
+    "(or call next_request); nothing is lost, resume_translations() if the book is paused."
+)
+
+
 def _units(book: dict) -> str:
     name = "pages" if book.get("manga") or book["filename"].lower().endswith(".pdf") else "chapters"
     return f"{book.get('translated_chapters', 0)}/{book['total_chapters']} {name}"
@@ -241,6 +247,8 @@ async def translatio_status() -> str:
         f"{harness['answered']} answered in this run of the server.",
         f"Queue: {'running' if queue['running'] else 'stopped'}",
     ]
+    if harness.get("stalled"):
+        lines.append(STALLED)
     for item in queue["items"]:
         lines.append(
             f"- book {item['book_id']} \"{item['filename']}\": {item['status']}, "
@@ -410,6 +418,8 @@ async def get_progress(book_id: int, events: int = 15) -> str:
             f", model {config.get('model')}, review {'on' if config.get('enable_review') else 'off'}"
         )
     lines.append(usage_line(progress.get("stats")))
+    if (await _call(api.harness(book_id))).get("stalled"):
+        lines.append(STALLED)
     for event in progress.get("recent_events", [])[: max(0, events)]:
         if not event.get("message"):
             continue
