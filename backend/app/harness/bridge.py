@@ -26,7 +26,10 @@ from app.services.usage import KINDS
 # The book whose run makes the call: set by the job runner, inherited by its tasks
 current_book: ContextVar[int | None] = ContextVar("harness_book", default=None)
 
-LEASE = 600.0  # seconds a taken request stays with the harness before it is offered again
+LEASE = 300.0  # seconds a taken request stays with the harness before it is offered again
+MAX_TAKES = 3  # offered this often without an answer: the call fails, resume retries it
+MAX_REFUSED = 5  # refused answers before the call fails
+STALL = 90.0  # requests waiting this long with no harness seen: the run is stalled
 CONNECTED = 60.0  # a harness seen within this many seconds counts as connected
 MAX_WAIT = 30.0  # longest long poll
 
@@ -129,6 +132,7 @@ class HarnessBridge:
         self.rejected = 0
         self._wake: asyncio.Event | None = None
         self._warned: set[int] = set()  # books told that no harness is connected
+        self._stalled: set[int] = set()  # books told that their run is stalled
         # a book's log message (the job runner's event bus), for the site's activity log
         self.listener: Callable[[int, dict], None] | None = None
 
@@ -149,6 +153,7 @@ class HarnessBridge:
         )
         self.requests[request.id] = request
         self._notify()
+        watch = asyncio.create_task(self._watch(request))
         if (
             request.book_id is not None
             and not self.status()["connected"]
@@ -168,9 +173,34 @@ class HarnessBridge:
             self._tally(request, declined=True)
             raise
         finally:
+            watch.cancel()
             self.requests.pop(request.id, None)
         self._tally(request)
         return result
+
+    async def _watch(self, request: HarnessRequest) -> None:
+        """Tell the book's log once when its request waits and no harness answers."""
+        await asyncio.sleep(STALL)
+        if (
+            request.book_id is not None
+            and request.id in self.requests
+            and self._stalled_now()
+            and request.book_id not in self._stalled
+        ):
+            self._stalled.add(request.book_id)
+            self._log(
+                request.book_id,
+                "stalled",
+                request,
+                "The run is stalled: no harness is answering. Launch a translatio-worker (or "
+                "call next_request) again; nothing is lost, the requests are still waiting",
+            )
+
+    def _stalled_now(self) -> bool:
+        ago = None if self.last_seen is None else time.time() - self.last_seen
+        now = time.time()
+        waiting = any(not r.working and now - r.created > STALL for r in self.requests.values())
+        return waiting and self.listening == 0 and (ago is None or ago > STALL)
 
     @staticmethod
     def _tally(request: HarnessRequest, declined: bool = False) -> None:
@@ -215,6 +245,9 @@ class HarnessBridge:
                     for r in self.requests.values()
                     if not r.working and (book_id is None or r.book_id == book_id)
                 ]
+                for request in [r for r in free if r.taken >= MAX_TAKES]:
+                    self.reject(request.id, f"taken {MAX_TAKES} times without a valid answer")
+                free = [r for r in free if r.taken < MAX_TAKES]
                 remaining = deadline - loop.time()
                 if free or remaining <= 0:
                     break
@@ -232,6 +265,7 @@ class HarnessBridge:
             request.leased_until = time.time() + LEASE
             request.taken += 1
             request.first_taken = request.first_taken or time.time()
+            self._stalled.discard(request.book_id)
             if request.book_id in self._warned:
                 self._warned.discard(request.book_id)
                 self._log(request.book_id, "connected", request, "The MCP harness is connected")
@@ -268,6 +302,8 @@ class HarnessBridge:
                 self._log(
                     request.book_id, "refused", request, f"Harness answer refused: {request.error}"
                 )
+                if request.refused >= MAX_REFUSED:
+                    self.reject(request.id, f"{MAX_REFUSED} refused answers: {request.error}")
                 raise HarnessAnswerError(
                     f"The answer does not match {request.schema.__name__}: {request.error}",
                     [{"loc": list(err["loc"]), "msg": err["msg"]} for err in errors],
@@ -306,6 +342,7 @@ class HarnessBridge:
         return {
             "connected": self.listening > 0 or (ago is not None and ago < CONNECTED),
             "listening": self.listening > 0,
+            "stalled": self._stalled_now(),
             "last_seen_seconds": None if ago is None else round(ago, 1),
             "waiting": sum(not r.working for r in requests),
             "working": sum(r.working for r in requests),

@@ -34,6 +34,8 @@ class Backend:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path, request.method
+        if path == "/api/harness":
+            return httpx.Response(200, json={"waiting": 2, "working": 0, "answered": 0, "stalled": True})
         if path == "/api/harness/next":
             taken, self.pending = self.pending[:1], self.pending[1:]
             return httpx.Response(200, json={"requests": taken, "status": {}})
@@ -105,12 +107,11 @@ async def test_the_harness_loop(backend, tmp_path):
                 "submit_response", {"request_id": "r1", "result": {"translated_text": "Ciao."}}
             )
         )
-        assert accepted.startswith("Accepted (translate)") and "1/4 units" in accepted
+        assert accepted.startswith("Accepted (translate)") and "units" not in accepted
         assert backend.answers == [{"translated_text": "Ciao."}]
 
         second = text(await client.call_tool("next_request", {"wait_seconds": 0}))
-        assert "You are a translator." not in second  # shown once per session
-        assert 'show_request("r2")' in second
+        assert "You are a translator." in second  # a fresh subagent never saw the first one
 
         idle = text(await client.call_tool("next_request", {"wait_seconds": 0}))
         assert idle.startswith("Nothing is translating") and "download_translation" in idle
@@ -133,7 +134,7 @@ async def test_an_unreachable_backend_is_a_readable_error(monkeypatch):
 async def test_the_prompt_explains_the_loop():
     async with Client(module.server) as client:
         prompt = await client.get_prompt("translate_book", {"path": "b.epub"})
-    assert "next_request" in prompt.messages[0].content.text
+    assert "translatio-worker" in prompt.messages[0].content.text
 
 
 STATS = {
@@ -162,3 +163,9 @@ async def test_usage_stats_tool(backend):
     assert report.startswith("1 runs in the last 30 days.")
     assert "MCP harness: Usage: 12 model calls" in report and "API providers" not in report
     assert '- book 1 "book.epub": 1 runs, 12 calls, 30.1k tokens' in report
+
+
+async def test_a_stalled_run_says_how_to_resume(backend):
+    async with Client(module.server) as client:
+        progress = text(await client.call_tool("get_progress", {"book_id": 1}))
+    assert "STALLED" in progress and "translatio-worker" in progress

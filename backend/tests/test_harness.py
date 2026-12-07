@@ -190,3 +190,30 @@ def test_the_connection_check_reports_the_harness(client):
     r = client.post("/api/providers/test", json={"provider_type": "harness", "model": "harness"})
     assert r.json()["success"] is False and "No harness connected" in r.json()["error"]
     assert client.post("/api/harness/requests/nope/answer", json={"result": {}}).status_code == 404
+
+
+async def test_a_request_taken_too_often_fails_and_a_silent_harness_is_stalled(monkeypatch):
+    import importlib
+
+    bridge_module = importlib.import_module("app.harness.bridge")
+
+    monkeypatch.setattr(bridge_module, "STALL", 0.05)
+    logged = []
+    bridge.listener = lambda book, message: logged.append(message["data"]["action"])
+    token = current_book.set(3)
+    try:
+        call = asyncio.create_task(
+            HarnessChatModel().with_structured_output(TranslationResult).ainvoke("x")
+        )
+        await asyncio.sleep(0.2)
+    finally:
+        current_book.reset(token)
+    assert bridge.status()["stalled"] and "stalled" in logged
+
+    for _ in range(bridge_module.MAX_TAKES):
+        (request,) = await bridge.take(wait=1)
+        bridge.release(request.id)
+    assert await bridge.take(wait=0) == []  # the fourth offer rejects it instead
+    with pytest.raises(HarnessRejected):
+        await call
+    assert not bridge.requests
