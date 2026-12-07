@@ -127,7 +127,8 @@ the same; the site shows the run as usual, plus what waits for the harness.
 ```bash
 ./run.ps1 start            # Translatio as usual
 claude                     # in this repository: .mcp.json starts the translatio MCP server (uv)
-> /mcp__translatio__translate_book books/novel.epub italian
+# set the book or queue up on the site (provider Harness (MCP)) and start it, then:
+> /mcp__translatio__work the queue    # or: only the book "novel.epub" / continue the stalled book
 ```
 
 Elsewhere: `claude mcp add translatio -- uv run --project /path/to/Translatio/mcp-server translatio-mcp`,

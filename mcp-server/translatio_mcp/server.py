@@ -31,19 +31,24 @@ Translatio translates EPUB/PDF books and manga with an LLM pipeline (analysis, t
 review, glossary, compendium, doubt review). Through this server YOU are that LLM: Translatio
 makes no API call, it hands you each model call as a request.
 
-How to translate a book:
-1. upload_book(path) (or list_books for one already uploaded). BEFORE starting, call
-   run_options() and let the user choose the settings (as they would on the site); then
-   start_translation(book_id, ...). The user may also pick the number of subagents.
+How it works: the user configures and starts a book or a queue on the Translatio site
+(provider "Harness (MCP)"), then asks you in their own words what to do: one book, the
+queue, or continuing a stopped or stalled book (the prompt `work`).
+1. translatio_status shows the queue, paused or stalled books and the number of subagents the
+   user chose. Do NOT upload or start with your own settings: they were chosen on the site.
+   Only if the user asks you to translate a file that is not there, upload_book and tell them
+   to configure it on the site (start_translation exists, with defaults; run_options lists
+   its settings).
 2. Answering requests costs context: every request carries the prompt, glossary and text, and
-   the conversation would grow with each one. So do NOT answer them yourself: launch up to 2
+   the conversation would grow with each one. So do NOT answer them yourself: launch up to N
    `translatio-worker` subagents in parallel (Agent tool, subagent_type "translatio-worker",
-   prompt "book_id=N"). Each answers up to 8 requests in a fresh context and returns one line:
-   DONE n (launch another), BUSY n (wait a little, launch another), IDLE n (nothing is
-   translating: stop). A worker that fails or stalls costs nothing: launch another, a taken
-   request is offered again. Keep that loop until a worker returns IDLE and translatio_status
-   shows no running book (STALLED there means no worker is answering: launch one).
-   Without subagents, loop next_request() -> answer -> submit_response() yourself.
+   prompt "book_id=N" or empty for the whole queue). Each answers up to 8 requests in a fresh
+   context and returns one line: DONE n (launch another), BUSY n (wait a little, launch
+   another), IDLE n (nothing is translating: stop). A worker that fails or stalls costs
+   nothing: launch another, a taken request is offered again. Keep that loop until a worker
+   returns IDLE and translatio_status shows no running book (STALLED there means no worker
+   is answering: launch one). Without subagents, loop next_request() -> answer ->
+   submit_response() yourself.
 3. Glossary/compendium edits (set_glossary_term, set_compendium_entry), list_doubts and
    start_fixes also work on completed books: the doubt reviews they cause are `doubt`
    requests, so launch workers again afterwards. Manga pages need `ocr` requests too.
@@ -250,6 +255,8 @@ async def translatio_status() -> str:
         f"Harness requests: {harness['waiting']} waiting, {harness['working']} taken, "
         f"{harness['answered']} answered in this run of the server.",
         f"Queue: {'running' if queue['running'] else 'stopped'}",
+        f"Subagents to launch: {(await _call(api.settings())).get('harness_workers', 2)}"
+        " (chosen on the Translatio site)",
     ]
     if harness.get("stalled"):
         lines.append(STALLED)
@@ -638,25 +645,26 @@ async def download_translation(book_id: int, destination: str | None = None) -> 
 
 
 @server.prompt()
-def translate_book(path: str, target_language: str = "italian", workers: int = 2) -> str:
-    """Translate a book end to end with Translatio, you being the model."""
-    workers = max(1, min(workers, 8))
-    return f"""Translate the book at {path} into {target_language} with Translatio, acting as \
-its language model through the translatio MCP tools:
+def work(what: str = "") -> str:
+    """Answer Translatio's requests as its language model. Say in words what to do: one
+    book, the queue, or continue a stopped one (nothing: whatever is queued)."""
+    return f"""Work for Translatio as its language model through the translatio MCP tools. \
+What I want: {what or "everything that is queued or running"}.
 
-1. upload_book("{path}") (if list_books shows it already, use that book).
-2. Settings come BEFORE the start: call run_options(), then ask me which to change (use the \
-question tool when you have one: language, review, glossary/compendium, doubt review, style, \
-OCR for manga, PDF reflow, how many subagents; offer "defaults" as the first choice). Only \
-then call start_translation(book_id, ...) with my choices.
-3. Do not answer the requests yourself (they would fill your context): launch up to \
-{workers} translatio-worker subagents in parallel (subagent_type "translatio-worker", prompt \
-"book_id=N"), unless I choose another number. Each answers up to 8 requests and returns \
-DONE n / BUSY n / IDLE n. Launch new ones until a worker returns IDLE and translatio_status \
-shows nothing running; if it shows STALLED, launch a worker. Do not read the requests.
-4. Doubts and fixes arrive as `doubt` requests, also after the book is complete: after \
-set_glossary_term / set_compendium_entry or start_fixes launch workers again.
-5. download_translation(book_id) and tell me where the file was saved.
+The settings (languages, review, glossary, OCR…) were chosen on the Translatio site: do not \
+upload or start anything with your own settings.
+1. translatio_status: queue, paused or stalled books, and how many subagents N I chose.
+2. If what I want needs it: resume_translations() to run a paused or stopped book again from \
+its saved progress (pause_translation to stop one). If the book or queue I mean is not there, \
+tell me to configure and start it on the site.
+3. Do not answer the requests yourself (they would fill your context): launch up to N \
+translatio-worker subagents in parallel (subagent_type "translatio-worker", prompt "book_id=X" \
+for a single book, empty for the queue). Each answers up to 8 requests and returns DONE n / \
+BUSY n / IDLE n. Launch new ones until a worker returns IDLE and translatio_status shows \
+nothing running; if it shows STALLED, launch a worker. Do not read the requests.
+4. Doubts and fixes arrive as `doubt` requests, also after a book is complete: launch workers \
+again after set_glossary_term / set_compendium_entry or start_fixes.
+5. download_translation(book_id) for every book that finished and tell me where the files went.
 
 Do not ask me for confirmation between requests: I follow the progress on the Translatio site."""
 

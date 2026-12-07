@@ -467,6 +467,8 @@ export const QUEUE_PILL: Record<QueueItem["status"], string> = {
 export interface AppSettings {
   /** books translated at the same time */
   max_parallel_books: number;
+  /** subagents the MCP harness launches to answer requests */
+  harness_workers: number;
   /** entries per prompt, 0 = all the passage mentions */
   max_glossary_terms: number;
   max_compendium_entries: number;

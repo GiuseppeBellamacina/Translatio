@@ -135,6 +135,9 @@ class Translatio:
             return await self.json("POST", path, json=entry)
         return await self.json("PUT", f"{path}/{found['id']}", json=entry)
 
+    async def settings(self) -> dict:
+        return await self.json("GET", "/api/settings")
+
     async def stats(self, days: int) -> dict:
         return await self.json("GET", "/api/stats", params={"days": days})
 

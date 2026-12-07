@@ -24,6 +24,7 @@ translation:
   chain_retries: 3
   enable_review: true
   max_parallel_books: 1
+  harness_workers: 2
   max_glossary_terms: 150
   max_compendium_entries: 60
 
