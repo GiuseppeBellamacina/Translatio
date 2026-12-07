@@ -193,6 +193,8 @@ export interface HarnessStatus {
   /** a client polled within the last minute, or is waiting for requests right now */
   connected: boolean;
   listening: boolean;
+  /** requests wait and no harness answers: launch a worker again */
+  stalled: boolean;
   last_seen_seconds: number | null;
   waiting: number;
   working: number;

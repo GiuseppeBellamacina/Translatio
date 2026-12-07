@@ -34,6 +34,8 @@ class Backend:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path, request.method
+        if path == "/api/harness":
+            return httpx.Response(200, json={"waiting": 2, "working": 0, "answered": 0, "stalled": True})
         if path == "/api/harness/next":
             taken, self.pending = self.pending[:1], self.pending[1:]
             return httpx.Response(200, json={"requests": taken, "status": {}})
@@ -161,3 +163,9 @@ async def test_usage_stats_tool(backend):
     assert report.startswith("1 runs in the last 30 days.")
     assert "MCP harness: Usage: 12 model calls" in report and "API providers" not in report
     assert '- book 1 "book.epub": 1 runs, 12 calls, 30.1k tokens' in report
+
+
+async def test_a_stalled_run_says_how_to_resume(backend):
+    async with Client(module.server) as client:
+        progress = text(await client.call_tool("get_progress", {"book_id": 1}))
+    assert "STALLED" in progress and "translatio-worker" in progress

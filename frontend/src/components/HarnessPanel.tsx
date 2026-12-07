@@ -113,6 +113,15 @@ export function HarnessPanel({ bookId, running }: { bookId: number; running: boo
             : "Every model call of this book goes to the MCP client connected to Translatio (e.g. Claude Code). Start the translation here or from the harness."}
         </p>
       )}
+      {status?.stalled && (
+        <div className="flex flex-col gap-2 rounded-md bg-warn-soft p-3 text-[13px] text-warn">
+          <p className="m-0">
+            Stalled: requests are waiting and no client is answering. Nothing is lost. In your
+            Claude Code session ask:
+          </p>
+          <CopyLine text="Launch a translatio-worker subagent and keep going until translatio_status shows nothing running" />
+        </div>
+      )}
       {!status?.connected && (status?.waiting ?? 0) > 0 && (
         <p className="m-0 rounded-md bg-warn-soft p-3 text-[13px] text-warn">
           The translation is waiting for a harness: start your MCP client with the translatio
