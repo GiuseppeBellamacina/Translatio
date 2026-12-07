@@ -61,8 +61,12 @@ and the server's instructions tell it the loop:
 
 1. `upload_book(path)` → `start_translation(book_id, target_language)` (or start it from the
    site: pick the **Harness (MCP)** provider);
-2. `next_request()` → do what it asks → `submit_response(request_id, result)`, again and again
-   until `next_request` says nothing is translating;
+2. launch up to 2 `translatio-worker` subagents (`.claude/agents/translatio-worker.md`, sonnet):
+   each does `next_request()` → what it asks → `submit_response(request_id, result)` for up to
+   8 requests in a fresh context and returns `DONE`/`BUSY`/`IDLE n`; the main conversation
+   never holds the requests (they carry the whole LangGraph context, so nothing else is
+   needed), until a worker says nothing is translating. Without subagents the harness loops
+   `next_request`/`submit_response` itself;
 3. `download_translation(book_id)` saves the translated file next to the harness.
 
 Follow it on the site: the translate page shows an **MCP harness** card (connected or not,
@@ -88,11 +92,15 @@ Details:
 
 - **Answers are validated** against the call's schema; a wrong one comes back as `REFUSED`
   with the errors, the request stays open and the harness fixes it.
-- **Leases**: a taken request is the harness's for 10 minutes, then offered again; a paused
-  book drops its requests.
-- **Fewer tokens** (`compact`, on by default): system instructions and schemas already shown in
-  the session are replaced by a pointer to the request that showed them (`show_request`
-  prints them again, e.g. after the harness compacted its context).
+- **Leases**: a taken request is the harness's for 5 minutes, then offered again; offered 3
+  times without a valid answer (or refused 5 times) it fails and the chunk is retried on the
+  next resume. A paused book drops its requests.
+- **Stalled runs**: requests waiting 90 s with no harness answering show `STALLED` in
+  `translatio_status`/`get_progress`, in the book's log and as a banner on the translate page.
+  Nothing is lost: launch a worker again (or `resume_translations()` if the book is paused).
+- **Fewer tokens**: workers keep the main context small and `submit_response` returns one line.
+  `compact` (off by default) replaces system instructions and schemas already shown in the
+  session with a pointer, for one long-lived caller only: a fresh subagent never saw them.
 - **Parallel work**: with the provider's *Concurrency* raised (Providers → Edit → Advanced
   settings), several requests wait at once; `next_request(max_requests=N)` takes them together,
   e.g. for sub-agents.
