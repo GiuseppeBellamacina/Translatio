@@ -105,12 +105,11 @@ async def test_the_harness_loop(backend, tmp_path):
                 "submit_response", {"request_id": "r1", "result": {"translated_text": "Ciao."}}
             )
         )
-        assert accepted.startswith("Accepted (translate)") and "1/4 units" in accepted
+        assert accepted.startswith("Accepted (translate)") and "units" not in accepted
         assert backend.answers == [{"translated_text": "Ciao."}]
 
         second = text(await client.call_tool("next_request", {"wait_seconds": 0}))
-        assert "You are a translator." not in second  # shown once per session
-        assert 'show_request("r2")' in second
+        assert "You are a translator." in second  # a fresh subagent never saw the first one
 
         idle = text(await client.call_tool("next_request", {"wait_seconds": 0}))
         assert idle.startswith("Nothing is translating") and "download_translation" in idle
@@ -133,7 +132,7 @@ async def test_an_unreachable_backend_is_a_readable_error(monkeypatch):
 async def test_the_prompt_explains_the_loop():
     async with Client(module.server) as client:
         prompt = await client.get_prompt("translate_book", {"path": "b.epub"})
-    assert "next_request" in prompt.messages[0].content.text
+    assert "translatio-worker" in prompt.messages[0].content.text
 
 
 STATS = {
