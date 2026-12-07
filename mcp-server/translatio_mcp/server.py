@@ -34,10 +34,15 @@ makes no API call, it hands you each model call as a request.
 How to translate a book:
 1. upload_book(path) (or list_books for one already uploaded), then
    start_translation(book_id, target_language).
-2. Loop: next_request() -> do exactly what the request's SYSTEM and USER messages ask, as the
-   model would -> submit_response(request_id, result) with a JSON object matching the
-   request's response schema. Keep looping until next_request says nothing is translating.
-   When it says Translatio is busy without a request, just call it again.
+2. Answering requests costs context: every request carries the prompt, glossary and text, and
+   the conversation would grow with each one. So do NOT answer them yourself: launch up to 2
+   `translatio-worker` subagents in parallel (Agent tool, subagent_type "translatio-worker",
+   prompt "book_id=N"). Each answers up to 8 requests in a fresh context and returns one line:
+   DONE n (launch another), BUSY n (wait a little, launch another), IDLE n (nothing is
+   translating: stop). A worker that fails or stalls costs nothing: launch another, a taken
+   request is offered again. Keep that loop until a worker returns IDLE and translatio_status
+   shows no running book (STALLED there means no worker is answering: launch one).
+   Without subagents, loop next_request() -> answer -> submit_response() yourself.
 3. download_translation(book_id) saves the translated file locally.
 
 Rules for the answers: translate faithfully and completely (never summarise or skip text),
@@ -321,14 +326,14 @@ async def start_translation(
 
 @server.tool(structured_output=False)
 async def next_request(
-    wait_seconds: int = 25, max_requests: int = 1, book_id: int | None = None, compact: bool = True
+    wait_seconds: int = 25, max_requests: int = 1, book_id: int | None = None, compact: bool = False
 ) -> list[Any]:
     """Take the next model call Translatio needs you to answer (waits up to wait_seconds).
 
     max_requests > 1 takes several at once (to answer them in parallel, e.g. with
-    sub-agents). book_id limits to one book. compact: system instructions and schemas you
-    were already shown in this session are replaced by a pointer (show_request prints
-    them again). A taken request is yours for 10 minutes, then offered again.
+    sub-agents). book_id limits to one book. compact: system instructions and schemas already
+    shown in this session are replaced by a pointer (only for one long-lived caller: a fresh
+    subagent never saw them). A taken request is yours for 10 minutes, then offered again.
     """
     wait = max(0, min(wait_seconds, 30))
     taken = await _call(api.take(max(1, min(max_requests, 10)), wait, book_id))
@@ -361,12 +366,7 @@ async def submit_response(request_id: str, result: dict[str, Any] | list[Any] | 
         )
     if response.status_code != 200:
         raise ToolError(f"Answer not accepted: HTTP {response.status_code}: {response.text[:300]}")
-    accepted = response.json()
-    line = f"Accepted ({accepted['kind']})."
-    if accepted.get("book_id") is not None:
-        progress = await _call(api.progress(accepted["book_id"]))
-        line += " " + _progress_line(progress, await _book_name(accepted["book_id"])) + "."
-    return line + " Call next_request() for the next one."
+    return f"Accepted ({response.json()['kind']}). Call next_request() for the next one."
 
 
 @server.tool(structured_output=False)
@@ -483,9 +483,11 @@ its language model through the translatio MCP tools:
 
 1. upload_book("{path}") (if list_books shows it already, use that book), then
    start_translation(book_id, target_language="{target_language}").
-2. Loop without stopping: next_request(), do exactly what it asks, submit_response(...) with
-   JSON matching its schema. Translate faithfully and completely. When next_request says
-   Translatio is working, call it again; stop only when it says nothing is translating.
+2. Do not answer the requests yourself (they would fill your context): launch up to 2
+   translatio-worker subagents in parallel (subagent_type "translatio-worker", prompt
+   "book_id=N"). Each answers up to 8 requests and returns DONE n / BUSY n / IDLE n. Launch
+   new ones until a worker returns IDLE and translatio_status shows nothing running; if it
+   shows STALLED, launch a worker. Do not read or repeat the requests.
 3. download_translation(book_id) and tell me where the file was saved.
 
 Do not ask me for confirmation between requests: I follow the progress on the Translatio site."""
