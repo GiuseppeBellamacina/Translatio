@@ -59,6 +59,10 @@ class Book(Base):
         "TranslationJob", back_populates="book", cascade="all, delete-orphan"
     )
 
+    @property
+    def has_output(self) -> bool:
+        return bool(self.translated_path)
+
 
 class Chapter(Base):
     __tablename__ = "chapters"
@@ -72,6 +76,7 @@ class Chapter(Base):
     translated_html = Column(Text, nullable=True)
     # Checkpoint: one translation per block (null = not translated yet), saved per chunk
     block_translations = Column(JSON, nullable=True)
+    block_errors = Column(JSON, nullable=True)  # why a block is missing, by block index
     status = Column(SAEnum(ChapterStatus), default=ChapterStatus.pending)
 
     book = relationship("Book", back_populates="chapters")

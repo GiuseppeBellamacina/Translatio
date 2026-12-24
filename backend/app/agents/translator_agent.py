@@ -209,15 +209,20 @@ def keep_unfinished(source: str, translation: str) -> str:
 
 
 async def translate_blocks(
-    llm: BaseChatModel, blocks: list[str], attempts: int = 2, **kwargs
-) -> tuple[list[str], list[GlossaryItem], list[CompendiumEntry], list[Doubt]]:
+    llm: BaseChatModel,
+    blocks: list[str],
+    attempts: int = 2,
+    errors: dict[int, str] | None = None,
+    **kwargs,
+) -> tuple[list[str | None], list[GlossaryItem], list[CompendiumEntry], list[Doubt]]:
     """Translate blocks as one chunk, guaranteeing one translation per block.
 
     Returns the translations, the new glossary terms, the compendium updates and the doubts.
     The chunk is retried when the model merges/splits paragraphs; if it still
     does, or a call fails (e.g. a degenerate output hitting the token cap, which
     an identical request would just repeat), each block is translated on its own
-    so alignment can never drift. ``kwargs`` are passed through to ``translate_chunk``.
+    so alignment can never drift. A block that fails on its own comes back None,
+    its reason in ``errors``; the call raises only when every block failed. ``kwargs`` are passed through to ``translate_chunk``.
     """
     if len(blocks) == 1:
         result = await translate_chunk(llm=llm, text=blocks[0], **kwargs)
@@ -241,17 +246,29 @@ async def translate_blocks(
 
     # Per block: each block's following text is the next block
     following = kwargs.pop("following", "")
-    translations: list[str] = []
+    translations: list[str | None] = []
+    failures: dict[int, str] = {}
+    last: Exception | None = None
     new_terms: list[GlossaryItem] = []
     updates: list[CompendiumEntry] = []
     doubts: list[Doubt] = []
     for i, block in enumerate(blocks):
         next_text = blocks[i + 1] if i + 1 < len(blocks) else following
-        single, terms, found, unsure = await translate_blocks(
-            llm, [block], following=next_text, **kwargs
-        )
+        try:
+            single, terms, found, unsure = await translate_blocks(
+                llm, [block], following=next_text, **kwargs
+            )
+        except Exception as e:
+            if type(e).__name__ == "RateLimitError":  # out of quota: every other block would too
+                raise
+            last, failures[i] = e, str(e) or type(e).__name__
+            single, terms, found, unsure = [None], [], [], []
         translations += single
         new_terms += terms
         updates += found
         doubts += unsure
+    if last and len(failures) == len(blocks):
+        raise last
+    if errors is not None:
+        errors.update(failures)
     return translations, new_terms, updates, doubts

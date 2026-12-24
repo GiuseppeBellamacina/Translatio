@@ -86,6 +86,7 @@ class BookResponse(BaseModel):
     translated_chapters: int
     created_at: datetime
     manga: bool | None = None  # pages of images, read with OCR first
+    has_output: bool = False  # a translated file exists, complete or not
 
     class Config:
         from_attributes = True

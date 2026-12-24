@@ -107,6 +107,8 @@ export const api = {
     ),
   getProgress: (bookId: number) => request<BookProgress>(`/books/${bookId}/progress`),
   getUsage: (days: number) => request<UsagePage>(`/stats?days=${days}`),
+  getIssues: (bookId: number) =>
+    request<{ downloadable: boolean; issues: Issue[] }>(`/books/${bookId}/issues`),
   getBookmarks: (bookId: number) => request<Bookmark[]>(`/books/${bookId}/bookmarks`),
   /** Pause a running job that this page is not connected to (e.g. after navigating away). */
   stopTranslation: (bookId: number) =>
@@ -243,6 +245,16 @@ export interface Book {
   created_at: string;
   /** pages of images (CBZ/ZIP, scanned PDF), read with OCR first */
   manga?: boolean | null;
+  /** a translated file exists, complete or not */
+  has_output?: boolean;
+}
+
+export interface Issue {
+  unit: number;
+  block: number;
+  source: string;
+  /** null for runs made before reasons were kept */
+  reason: string | null;
 }
 
 export interface BookDetail extends Book {

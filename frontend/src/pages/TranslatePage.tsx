@@ -4,6 +4,7 @@ import { Dialog, DialogPanel, DialogTitle } from "@headlessui/react";
 import { Download, Eye, Loader2, Pause, Play, RotateCcw } from "lucide-react";
 import {
   api,
+  type Issue,
   type BookDetail,
   type BookProgress,
   type Bookmark,
@@ -24,6 +25,7 @@ import { CompendiumEditor } from "../components/CompendiumEditor";
 import { DoubtsPanel } from "../components/DoubtsPanel";
 import { GlossaryEditor } from "../components/GlossaryEditor";
 import { HarnessPanel } from "../components/HarnessPanel";
+import { IssuesPanel } from "../components/IssuesPanel";
 import { LiveView } from "../components/LiveView";
 import { ProgressPanel } from "../components/ProgressPanel";
 import { QueueProgress } from "../components/QueueProgress";
@@ -94,6 +96,16 @@ export function TranslatePage() {
 
   // Poll the run state while a job is running (counts, in flight, ETA)
   const running = isConnected || !!progress?.running;
+  // what the last run left untranslated, read again when a run ends
+  const [issues, setIssues] = useState<{ downloadable: boolean; issues: Issue[] } | null>(null);
+  useEffect(() => {
+    if (running) return;
+    let current = true;
+    api.getIssues(id).then((found) => current && setIssues(found));
+    return () => {
+      current = false;
+    };
+  }, [running, id]);
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(() => api.getProgress(id).then(setProgress), 4000);
@@ -159,6 +171,7 @@ export function TranslatePage() {
   const isCompleted = book.status === "completed";
   const openDoubts = bookmarks.filter((b) => b.status === "open").length;
   const canResume = !isCompleted && done > 0;
+  const missing = running ? [] : (issues?.issues ?? []);
   // spent: what the runs cost as counted (the provider's tokens), else the estimate's share
   const counted = progress?.book_stats?.totals;
   const spent =
@@ -200,9 +213,10 @@ export function TranslatePage() {
               <Eye className="h-4 w-4" aria-hidden="true" /> Preview
             </Link>
           )}
-          {isCompleted && !running && (
+          {(isCompleted || (missing.length > 0 && issues?.downloadable)) && !running && (
             <a href={api.downloadBook(id)} className={buttonClass()}>
-              <Download className="h-4 w-4" aria-hidden="true" /> Download
+              <Download className="h-4 w-4" aria-hidden="true" />{" "}
+              {isCompleted ? "Download" : "Download (incomplete)"}
             </a>
           )}
           {running ? (
@@ -229,7 +243,11 @@ export function TranslatePage() {
               {!isCompleted && (
                 <Button variant="primary" onClick={() => start(false)} disabled={providerId === null}>
                   <Play className="h-4 w-4" aria-hidden="true" />
-                  {canResume ? `Resume (${done}/${book.total_chapters})` : "Start translation"}
+                  {missing.length > 0
+                    ? "Retry missing parts"
+                    : canResume
+                      ? `Resume (${done}/${book.total_chapters})`
+                      : "Start translation"}
                 </Button>
               )}
             </>
@@ -288,6 +306,9 @@ export function TranslatePage() {
           {harnessRun && <HarnessPanel bookId={id} running={running} />}
           {progress?.queue && <QueueProgress items={progress.queue.items} bookId={id} />}
           <LiveView chunks={chunks} unitName={isPdf || isManga ? "Page" : "Chapter"} targetLanguage={targetLang} />
+          {missing.length > 0 && (
+            <IssuesPanel issues={missing} unitName={isPdf || isManga ? "Page" : "Chapter"} />
+          )}
           {bookmarks.length > 0 && (
             <DoubtsPanel bookmarks={bookmarks} unitName={isPdf || isManga ? "Page" : "Chapter"} />
           )}

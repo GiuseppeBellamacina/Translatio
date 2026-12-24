@@ -88,13 +88,14 @@ class ChapterState(BaseModel):
     retries: int = 0
     glossary_context: list[GlossaryItem] = Field(default_factory=list)  # terms the chunk uses
     compendium_context: list[CompendiumEntry] = Field(default_factory=list)  # who/what it names
-    current_blocks: list[str] = Field(default_factory=list)  # one translation per chunk block
+    current_blocks: list[str | None] = Field(default_factory=list)  # None = missing
     current_new_terms: list[GlossaryItem] = Field(default_factory=list)
     current_compendium: list[CompendiumEntry] = Field(default_factory=list)
     current_doubts: list[Doubt] = Field(default_factory=list)
     feedback: str = ""  # reviewer issues for the retranslation
     should_retry: bool = False
     translation_failed: bool = False
+    block_errors: dict[int, str] = Field(default_factory=dict)  # why a block is missing
 
     # Output: one translation per block of the chapter (None = not translated / failed,
     # keep original). Starts from the resume checkpoint.
@@ -107,7 +108,7 @@ class ChapterState(BaseModel):
 
     @property
     def current_translation(self) -> str:
-        return "\n\n".join(self.current_blocks)
+        return "\n\n".join(t or "" for t in self.current_blocks)
 
 
 def _placed_doubts(state: ChapterState) -> list[dict]:
@@ -121,7 +122,8 @@ def _placed_doubts(state: ChapterState) -> list[dict]:
     for doubt in state.current_doubts:
         quote = " ".join(doubt.quote.lower().split())
         for i, block in enumerate(chunk.blocks):
-            if quote and quote in " ".join(block.text.lower().split()):
+            translated = state.current_blocks[i] is not None
+            if translated and quote and quote in " ".join(block.text.lower().split()):
                 placed.append(
                     {
                         "block": offset + i,
@@ -202,10 +204,16 @@ def build_chapter_graph(
         writer = get_stream_writer()
         chunk = state.chunks[state.chunk_index]
         total = len(state.chunks)
+        offset = state.offsets[state.chunk_index]
+        # a retry asks only for what is missing: the paragraphs already done stay as they are
+        current = state.translated_blocks[offset : offset + len(chunk.blocks)]
+        missing = [i for i, t in enumerate(current) if t is None]
+        errors: dict[int, str] = {}
         try:
             translations, new_terms, compendium_updates, doubts = await translate_blocks(
                 llm,
-                [b.text for b in chunk.blocks],
+                [chunk.blocks[i].text for i in missing],
+                errors=errors,
                 context=_previous(state),
                 chapter_summary=state.chapter_summary,
                 glossary=state.glossary_context,
@@ -226,24 +234,34 @@ def build_chapter_graph(
                 }
             )
             return {
-                "current_blocks": [],
+                "current_blocks": current,
+                "block_errors": {i: str(e) or type(e).__name__ for i in missing},
                 "current_new_terms": [],
                 "current_doubts": [],
                 "translation_failed": True,
             }
 
+        for i, translation in zip(missing, translations):
+            current[i] = translation
+        note = f" ({len(errors)} paragraph(s) not translated)" if errors else ""
         writer(
             {
                 "event_type": "chunk_translated",
                 "chunk_index": state.chunk_index,
                 "total_chunks": total,
-                "message": f"Chunk {state.chunk_index + 1}/{total} translated",
+                "message": f"Chunk {state.chunk_index + 1}/{total} translated{note}",
                 # source text too: the UI shows original and translation side by side
-                "data": {"translated_text": "\n\n".join(translations), "source_text": chunk.text},
+                "data": {
+                    "translated_text": "\n\n".join(
+                        t if t is not None else b.text for t, b in zip(current, chunk.blocks)
+                    ),
+                    "source_text": chunk.text,
+                },
             }
         )
         return {
-            "current_blocks": translations,
+            "current_blocks": current,
+            "block_errors": {missing[i]: reason for i, reason in errors.items()},
             "current_new_terms": new_terms,
             "current_compendium": compendium_updates,
             "current_doubts": doubts,
@@ -405,26 +423,25 @@ def build_chapter_graph(
             "current_compendium": [],
             "current_doubts": [],
             "current_blocks": [],
+            "block_errors": {},
         }
 
-        translations: list[str] | None = None
-        if state.translation_failed:
+        # only the passage's own terms: others would only risk spurious replacements
+        chunk = state.chunks[state.chunk_index]
+        terms = (
+            state.glossary_context
+            if features.use_glossary
+            else glossary.relevant(chunk.text, _previous(state))
+        )
+        translations = [
+            None if t is None else glossary.enforce(t, terms if features.enforce_glossary else [])
+            for t in state.current_blocks
+        ]
+        blocks = list(state.translated_blocks)
+        blocks[offset : offset + len(translations)] = translations
+        updates["translated_blocks"] = blocks
+        if None in translations:
             updates["failed_chunks"] = state.failed_chunks + [state.chunk_index]
-        else:
-            # only the passage's own terms: others would only risk spurious replacements
-            chunk = state.chunks[state.chunk_index]
-            terms = (
-                state.glossary_context
-                if features.use_glossary
-                else glossary.relevant(chunk.text, _previous(state))
-            )
-            translations = [
-                glossary.enforce(t, terms if features.enforce_glossary else [])
-                for t in state.current_blocks
-            ]
-            blocks = list(state.translated_blocks)
-            blocks[offset : offset + len(translations)] = translations
-            updates["translated_blocks"] = blocks
 
         # Checkpoint: the caller persists this so an interrupted job resumes here.
         writer(
@@ -435,6 +452,7 @@ def build_chapter_graph(
                 "data": {
                     "offset": offset,
                     "translations": translations,
+                    "errors": state.block_errors,
                     "total_blocks": len(state.translated_blocks),
                 },
             }
@@ -458,7 +476,8 @@ def build_chapter_graph(
     def route_after_translate(state: ChapterState) -> str:
         if state.translation_failed:
             return "finalize"
-        return "review" if state.enable_review else "learn"
+        # the reviewer judges a whole passage: not one with holes
+        return "review" if state.enable_review and None not in state.current_blocks else "learn"
 
     def route_after_review(state: ChapterState) -> str:
         return "translate" if state.should_retry else "learn"

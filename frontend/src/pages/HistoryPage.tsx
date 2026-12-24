@@ -139,9 +139,16 @@ export function HistoryPage() {
                         </a>
                       </>
                     ) : (
-                      <Link to={`/translate/${book.id}`} className={buttonClass("primary", "sm")}>
-                        {book.status === "uploaded" && !queued ? "Translate" : "Open"}
-                      </Link>
+                      <>
+                        {book.status === "failed" && book.has_output && (
+                          <a href={api.downloadBook(book.id)} className={buttonClass("secondary", "sm")}>
+                            <Download className="h-4 w-4" aria-hidden="true" /> Download (incomplete)
+                          </a>
+                        )}
+                        <Link to={`/translate/${book.id}`} className={buttonClass("primary", "sm")}>
+                          {book.status === "uploaded" && !queued ? "Translate" : "Open"}
+                        </Link>
+                      </>
                     )}
                     {book.status !== "translating" && (
                       <button
