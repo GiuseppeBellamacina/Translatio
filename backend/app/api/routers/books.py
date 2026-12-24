@@ -2,6 +2,7 @@
 
 import asyncio
 import mimetypes
+import re
 import shutil
 import time
 import uuid
@@ -174,6 +175,7 @@ async def get_book(book_id: int, db: AsyncSession = Depends(get_db)):
 
     return BookDetailResponse(
         **{c.name: getattr(book, c.name) for c in Book.__table__.columns},
+        has_output=book.has_output,
         chapters=[
             ChapterResponse(
                 id=ch.id,
@@ -358,6 +360,38 @@ async def _book_stats(db: AsyncSession, book_id: int) -> dict | None:
     return {**combine(stats for _, stats in stored), "runs": len(stored)}
 
 
+@router.get("/books/{book_id}/issues")
+async def get_issues(book_id: int, db: AsyncSession = Depends(get_db)):
+    """The paragraphs a finished run left in the original, and why."""
+    book = await db.get(Book, book_id)
+    if not book:
+        raise HTTPException(404, "Book not found")
+    rows = await db.execute(
+        select(Chapter)
+        .where(Chapter.book_id == book_id, Chapter.status == ChapterStatus.failed)
+        .order_by(Chapter.order_index)
+    )
+    chapters = rows.scalars().all()
+    issues = []
+    if chapters:
+        doc = open_document(book.original_path)
+        chunker = make_chunker(settings.chunk_tokens)
+        for chapter in chapters:
+            blocks = await asyncio.to_thread(doc.blocks, chapter.order_index, chunker)
+            saved = chapter.block_translations or [None] * len(blocks)
+            issues += [
+                {
+                    "unit": chapter.order_index,
+                    "block": i,
+                    "source": re.sub(r"</?\d+/?>", "", block.text),
+                    "reason": (chapter.block_errors or {}).get(str(i)),
+                }
+                for i, (block, translation) in enumerate(zip(blocks, saved))
+                if translation is None
+            ]
+    return {"downloadable": book.has_output, "issues": issues}
+
+
 @router.get("/books/{book_id}/estimate")
 async def estimate_cost(
     book_id: int,
@@ -452,7 +486,9 @@ async def download_book(book_id: int, db: AsyncSession = Depends(get_db)):
 
     return FileResponse(
         path=str(path),
-        filename=f"translated_{book.filename}",
+        # an incomplete book says so in its name
+        filename=("incomplete_" if book.status == BookStatus.failed else "translated_")
+        + book.filename,
         media_type={".pdf": "application/pdf", ".cbz": MangaDocument.media_type}.get(
             path.suffix, "application/epub+zip"
         ),

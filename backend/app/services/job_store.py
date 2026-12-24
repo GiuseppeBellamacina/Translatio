@@ -84,6 +84,7 @@ class JobStore:
             if restart:
                 for chapter in chapters.values():
                     chapter.block_translations = None
+                    chapter.block_errors = None
                     chapter.translated_html = None
                     chapter.status = ChapterStatus.pending
                 book.analysis = None
@@ -198,6 +199,14 @@ class JobStore:
             if len(blocks) != data["total_blocks"]:
                 blocks = [None] * data["total_blocks"]
             blocks[data["offset"] : data["offset"] + len(translations)] = translations
+            end = data["offset"] + len(translations)
+            errors = {
+                k: v
+                for k, v in (chapter.block_errors or {}).items()
+                if not data["offset"] <= int(k) < end
+            }
+            errors.update({str(data["offset"] + k): v for k, v in data.get("errors", {}).items()})
+            chapter.block_errors = errors or None
             chapter.block_translations = blocks  # reassign: JSON columns don't track mutation
             chapter.status = ChapterStatus.translating
             await db.commit()

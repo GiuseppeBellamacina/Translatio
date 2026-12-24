@@ -259,7 +259,16 @@ async def translate_document(
                     total_chapters=total,
                     chunk_index=event.chunk_index,
                     total_chunks=event.total_chunks,
-                    data={"offset": lo - at, "translations": part, "total_blocks": len(blocks[i])},
+                    data={
+                        "offset": lo - at,
+                        "translations": part,
+                        "errors": {
+                            k - (lo - start): reason
+                            for k, reason in data.get("errors", {}).items()
+                            if lo - start <= k < hi - start
+                        },
+                        "total_blocks": len(blocks[i]),
+                    },
                 )
             at += len(blocks[i])
 
